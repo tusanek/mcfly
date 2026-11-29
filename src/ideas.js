@@ -10,6 +10,20 @@ import { readText, writeText, exists } from './util.js';
 export const IDEA_SOURCES = ['owner-backlog', 'owner-note', 'team', 'research'];
 export const IDEA_SIZES = ['S', 'M', 'L'];
 export const IDEA_STATUS_RU = { proposed: 'в списке', taken: 'взято', planned: 'спланировано', done: 'сделано', discuss: 'на обсуждении в сессии', rejected: 'отклонено' };
+/**
+ * 0.23.15 (F12): состояние для ключа --status — код (proposed), подпись из вывода списка («в списке», без учёта регистра),
+ * её начало длиной от 4 букв («на обсуждении») или new — новые предложения. Не распознано — null.
+ */
+export function ideaStatusOf(word) {
+  const w = String(word || '').trim().toLowerCase().replace(/ё/g, 'е');
+  if (!w) return null;
+  if (IDEA_STATUS_RU[w]) return w;
+  if (w === 'new') return 'proposed';
+  const ru = Object.entries(IDEA_STATUS_RU).map(([k, v]) => [k, v.replace(/ё/g, 'е')]);
+  return (ru.find(([, v]) => v === w) || (w.length >= 4 ? ru.find(([, v]) => v.startsWith(w)) : null))?.[0] || null;
+}
+/** Допустимые значения --status для ошибки: «proposed (в списке), taken (взято), …». */
+export const ideaStatusHint = () => Object.entries(IDEA_STATUS_RU).map(([k, v]) => `${k} (${v})`).join(', ');
 /** Кто какие переходы делает: бот — взять или отложить на обсуждение; команда — спланировать и закрыть; сессия — вернуть, взять, отказать. */
 const ALLOWED = {
   bot: { proposed: ['taken', 'discuss'], taken: ['discuss'], planned: ['discuss'] },
