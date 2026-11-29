@@ -239,3 +239,23 @@ test('F58: отчёт жителя записывает лид — у роли �
   assert.match(role, /^tools: (?!.*\bWrite\b)/m, 'житель кода не правит — записи файлов у роли нет');
   assert.match(role, /записывает он/);
 });
+
+test('F59: имя в предложении «не пересекаются» — не зависимость; слово «после» в другом предложении той же строки — тоже', async () => {
+  const { listChanges, approvedWithWork, dependencyOrder } = await import('../src/approvals.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-dep59-'));
+  const mk = (name, prio, approval, proposal) => {
+    const d = path.join(dir, name); fs.mkdirSync(d);
+    fs.writeFileSync(path.join(d, '.openspec.yaml'), `mcfly:\n  approval: ${approval}\n  priority: ${prio}\n`);
+    fs.writeFileSync(path.join(d, 'proposal.md'), proposal); fs.writeFileSync(path.join(d, 'tasks.md'), '- [ ] 1.1 x\n');
+  };
+  mk('outlier-hint', 10, 'approved', 'Требование другие изменения не трогают. `row-arrow` меняет `measures.ts`, `names-cleanup` — `repeats_screen.ts`: с `add.ts` не пересекаются; общая только сборка `static/` — её пересобирать после слияния.\n');
+  mk('row-arrow', 11, 'pending', 'x\n'); mk('names-cleanup', 12, 'pending', 'x\n');
+  mk('ready', 13, 'approved', 'Делается после `evening-edit` и `missing`, а с `names-cleanup` файлы не пересекаются.\n');
+  mk('evening-edit', 14, 'approved', 'x\n'); mk('missing', 15, 'approved', 'x\n');
+  mk('free', 16, 'approved', 'Не зависит от `evening-edit`: другие файлы.\n');
+  const all = listChanges(dir);
+  const by = Object.fromEntries(dependencyOrder(approvedWithWork(all), all).map((o) => [o.change.name, o]));
+  assert.deepEqual([by['outlier-hint'].after, by['outlier-hint'].blockedBy], [[], []]);
+  assert.deepEqual(by.ready.after.sort(), ['evening-edit', 'missing']); assert.deepEqual(by.ready.blockedBy, []);
+  assert.deepEqual(by.free.after, []);
+});
