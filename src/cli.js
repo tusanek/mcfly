@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, holdIdea } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -63,6 +63,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas set <Iн> proposed|taken|rejected|done [--note <t>]   решение владельца в сессии (в прогоне запрещено)
   ideas done <Iн,…> --change <имя>                закрыть взятый пункт по изменению из архива (можно в прогоне)
   ideas first <Iн>                                взятый пункт — первым в очереди на план (в прогоне запрещено)
+  ideas hold <Iн> --note <почему>                 вернуть владельцу взятый пункт без плана: проблемы нет, упёрся в отложенное, дубль (можно в прогоне)
   question list | question expire
   approval request <изменение> [--category <c>] [--priority <n>] [--idea <Iн,…>] [--followup <родитель>] [--part]
                                                   --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ)
@@ -254,7 +255,13 @@ export async function main(argv) {
         if (!r.idea || r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
         saveIdeas(p, data); log(`${r.idea.id}: первым в очереди на план`); return 0;
       }
-      console.error('mcfly ideas list | add | set | done | first'); return 1;
+      if (sub === 'hold') {
+        // 0.24.0 (F56, F11, F60): вернуть владельцу взятый пункт без плана — можно и команде в прогоне: решение остаётся за владельцем
+        const r = holdIdea(data, rest[0], values.note, { now, runId: runIdEnv });
+        if (!r.idea || r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
+        saveIdeas(p, data); log(`${r.idea.id}: возвращён владельцу — в сводке кнопки «всё равно делать» и «закрыть без работы»; в прогоне не планируйте`); return 0;
+      }
+      console.error('mcfly ideas list | add | set | done | first | hold'); return 1;
     }
     case 'question': {
       const data = loadQuestions(p);

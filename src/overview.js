@@ -142,6 +142,10 @@ export function statusView(p, cfg, { now = new Date() } = {}) {
     }
   } else L.push('', '❓ Открытых вопросов нет');
 
+  // 0.24.0 (F56, F11, F60): пункты, которые команда вернула без плана, — кнопки «всё равно делать» и «закрыть» под статусом
+  const held = cfg.ideas?.enabled ? loadIdeas(p).ideas.filter((x) => x.status === 'taken' && x.held_at) : [];
+  if (held.length) L.push('', `<b>↩ Команда вернула вам пункты (${held.length})</b>`, ...held.map((x) => `<b>${escHtml(x.id)}</b> ${escHtml(truncate(String(x.title || '').replace(/\s+/g, ' '), 120))} — ${escHtml(truncate(x.held_note || 'без пояснения', ITEM_MAX))}`));
+
   const rep = latestReport(p);
   const need = reportNeeds(p, cfg, rep);
   if (need.length) {
@@ -330,7 +334,10 @@ export function ideasView(p, cfg, { page = 1 } = {}) {
   const L = [...head];
   if (v.active.length) {
     const approval = Object.fromEntries(listChanges(p.openspecChanges).map((c) => [c.name, c.mcfly.approval]));
-    L.push('', ...v.active.map((x) => (x.status === 'taken' && x.parts?.length
+    L.push('', ...v.active.map((x) => (x.status === 'taken' && x.held_at
+      // 0.24.0: пункт, который команда вернула без плана, — решение за владельцем (кнопки в сводке и «Статусе»)
+      ? `↩ ${escHtml(x.id)} — команда вернула вам: ${escHtml(truncate(x.held_note || 'без пояснения', 160))} — ${escHtml(x.title)}`
+      : x.status === 'taken' && x.parts?.length
       ? `🧩 ${escHtml(x.id)} — делается частями, готово ${x.parts.length}, команда планирует следующую: ${escHtml(x.title)}`
       : x.status === 'taken'
       ? `${x.first_at ? '⬆' : x.ux ? '😖' : '⏳'} ${escHtml(x.id)} — ${x.first_at ? 'поднят вперёд, прогон начнёт с него' : x.ux ? 'неудобно, команда займётся первым делом' : 'ждёт прогона'}: ${escHtml(x.title)}`

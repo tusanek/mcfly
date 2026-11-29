@@ -122,7 +122,7 @@ export function transitionIdea(data, id, to, { actor, note = '', change = '', no
   if (idea.status === to) return { idea, error: `уже ${IDEA_STATUS_RU[to] || to}` };
   if (!(ALLOWED[actor]?.[idea.status] || []).includes(to)) return { idea, error: `нельзя: ${IDEA_STATUS_RU[idea.status] || idea.status} → ${IDEA_STATUS_RU[to] || to}` };
   if (to === 'planned' && !/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
-  Object.assign(idea, { status: to, decided_at: now.toISOString() });
+  Object.assign(idea, { status: to, decided_at: now.toISOString() }); clearHold(idea);
   if (to === 'planned') idea.change = change;
   if (to === 'discuss' && note) idea.discuss_note = note;
   if (to === 'rejected' && note) idea.reject_note = note;
@@ -136,7 +136,7 @@ const byRank = (a, b) => { const ra = rank(a); const rb = rank(b); for (let i = 
 export function visibleIdeas(data, show) {
   const proposed = data.ideas.filter((x) => x.status === 'proposed').sort(byRank);
   return {
-    active: data.ideas.filter((x) => x.status === 'taken' || x.status === 'planned'),
+    active: data.ideas.filter((x) => x.status === 'taken' || x.status === 'planned'), // возвращённые владельцу (held_at) — тоже, со своей строкой
     proposed: proposed.slice(0, show), more: Math.max(0, proposed.length - show),
     discuss: data.ideas.filter((x) => x.status === 'discuss').length,
   };
@@ -146,7 +146,7 @@ export function visibleIdeas(data, show) {
  * затем жалобы «неудобно», затем остальные по порядку в списке.
  */
 export function takenInOrder(data) {
-  const taken = data.ideas.filter((x) => x.status === 'taken');
+  const taken = data.ideas.filter((x) => x.status === 'taken' && !x.held_at); // 0.24.0: возвращённый владельцу не планируется
   const first = taken.filter((x) => x.first_at).sort((a, b) => String(b.first_at).localeCompare(String(a.first_at)));
   const rest = taken.filter((x) => !x.first_at);
   return [...first, ...rest.filter((x) => x.ux), ...rest.filter((x) => !x.ux)];
@@ -186,7 +186,29 @@ export function planIdeaPart(data, id, change, now = new Date()) {
   if (!['taken', 'planned'].includes(idea.status)) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
   if (!/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   const parts = [...new Set([...(idea.parts || []), ...(idea.change && !idea.parts ? [idea.change] : []), change])];
-  Object.assign(idea, { status: 'planned', change, parts, decided_at: now.toISOString() });
+  Object.assign(idea, { status: 'planned', change, parts, decided_at: now.toISOString() }); clearHold(idea);
+  return { idea, error: null };
+}
+/**
+ * 0.24.0 (F56, F11, F60): команда возвращает владельцу взятый пункт без плана — проблемы нет, пункт упёрся в отложенное изменение,
+ * оказался дублем. Пункт остаётся взятым с пометкой held_at и пояснением held_note (повторный возврат заменяет пояснение);
+ * в контексте прогона он не в очереди на план, владелец решает кнопками: «всё равно делать» (unholdIdea) или «закрыть без работы».
+ */
+export function holdIdea(data, id, note, { now = new Date(), runId = '' } = {}) {
+  const idea = findIdea(data, id);
+  if (!idea) return { idea: null, error: 'такого предложения нет' };
+  if (idea.status !== 'taken') return { idea, error: `вернуть владельцу можно взятый пункт без плана (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})${idea.status === 'planned' ? '; план возвращают командой mcfly approval hold' : ''}` };
+  if (!String(note || '').trim()) return { idea, error: 'нужно пояснение: --note "<почему пункт не делается>"' };
+  Object.assign(idea, { held_at: now.toISOString(), held_note: String(note).trim().replace(/\s+/g, ' '), ...(runId ? { held_run: runId } : {}) });
+  return { idea, error: null };
+}
+/** Пометка возврата снимается при любом решении по пункту: иначе пункт, снова взятый позже, сразу оказался бы возвращённым. */
+const clearHold = (idea) => { delete idea.held_at; delete idea.held_note; delete idea.held_run; };
+/** «Всё равно делать» (0.24.0): снять пометку возврата — пункт снова в очереди на план. */
+export function unholdIdea(data, id) {
+  const idea = findIdea(data, id);
+  if (!idea || idea.status !== 'taken' || !idea.held_at) return { idea, error: 'пункт не возвращён владельцу' };
+  clearHold(idea);
   return { idea, error: null };
 }
 /** Кратко для «Статуса» и сводки: { taken: [id], proposed, owner } или null (список выключен или файл испорчен). */
@@ -194,7 +216,9 @@ export function ideasBrief(p, cfg) {
   if (!cfg.ideas?.enabled) return null;
   const data = loadIdeas(p); if (data.error) return null;
   const proposed = data.ideas.filter((x) => x.status === 'proposed');
-  return { taken: data.ideas.filter((x) => x.status === 'taken').map((x) => x.id), proposed: proposed.length, owner: proposed.filter((x) => OWNER.has(x.source)).length };
+  // 0.24.0: возвращённые владельцу (held) — не работа команды: следующий прогон ради них не запускается
+  const taken = data.ideas.filter((x) => x.status === 'taken');
+  return { taken: taken.filter((x) => !x.held_at).map((x) => x.id), held: taken.filter((x) => x.held_at).map((x) => x.id), proposed: proposed.length, owner: proposed.filter((x) => OWNER.has(x.source)).length };
 }
 
 /** Лежит ли изменение в архиве (папка `<имя>` или `<дата>-<имя>`). */
@@ -210,7 +234,7 @@ export function closeIdea(data, id, note = '', now = new Date()) {
   const idea = findIdea(data, id);
   if (!idea) return { idea: null, error: 'такого предложения нет' };
   if (!['taken', 'planned', 'discuss'].includes(idea.status)) return { idea, error: `закрыть можно взятый, спланированный или отложенный пункт (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
-  Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' });
+  Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' }); clearHold(idea);
   return { idea, error: null };
 }
 /**
@@ -226,6 +250,6 @@ export function closeIdeaByChange(data, id, change, changesDir, now = new Date()
   const name = String(change || '');
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   if (!isArchived(changesDir, name)) return { idea, error: `изменения ${name} нет в архиве: закрыть пункт можно только по завершённому изменению` };
-  Object.assign(idea, { status: 'done', change: name, decided_at: now.toISOString() });
+  Object.assign(idea, { status: 'done', change: name, decided_at: now.toISOString() }); clearHold(idea);
   return { idea, error: null };
 }
