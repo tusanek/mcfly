@@ -229,3 +229,13 @@ test('F28: житель — по просьбе владельца или раз
   dwellerDone(p);
   assert.equal(dwellerDue(p, DEFAULT_CONFIG), null);
 });
+
+test('F58: отчёт жителя записывает лид — у роли нет записи файлов', async () => {
+  const { dwellerStep } = await import('../src/dweller.js');
+  const step = dwellerStep({ why: 'every' }, 'mcfly/runs/X');
+  assert.match(step, /возвращает текстом[\s\S]*запиши его в mcfly\/runs\/X\/dweller\.md сам/);
+  assert.doesNotMatch(step, /он кладёт/);
+  const role = fs.readFileSync(new URL('../agents/dweller.md', import.meta.url), 'utf8');
+  assert.match(role, /^tools: (?!.*\bWrite\b)/m, 'житель кода не правит — записи файлов у роли нет');
+  assert.match(role, /записывает он/);
+});
