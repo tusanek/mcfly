@@ -271,7 +271,15 @@ const BUTTON_ROW = /^\s*(\[[^\[\]\n]+\]\s*)+$/;
 const PICTURE = /^\s*Картинка\s*[:：]\s*(\S.*?)\s*$/;
 /** Путь картинки, который не входит в отпечаток плана: относительный, без «..», PNG/JPG, без пробелов. */
 const PICTURE_PATH = /^(?!\/)(?!.*(^|\/)\.\.(\/|$))[\p{L}\p{N}_.\/-]+\.(png|jpe?g)$/iu;
-/** Номера строк картинок образцов: в разделе «Как это будет выглядеть», вне блока, с допустимым путём. */
+/** 0.23.14 (F62): путь из «Картинка: <путь> (приписка)» — первое слово, если это PNG/JPG; иначе строка целиком (картинка не найдётся). */
+const picturePath = (rest) => { const t = String(rest).trim(); const m = /^(\S+\.(?:png|jpe?g))(?=\s|$)/i.exec(t); return m ? m[1] : t; };
+/** Путь картинки образца из строки или null: строка «Картинка:» с допустимым путём. */
+const pictureIn = (line) => { const m = PICTURE.exec(line); const rel = m && picturePath(m[1]); return rel && PICTURE_PATH.test(rel) ? rel : null; };
+/**
+ * Номера строк картинок образцов: в разделе «Как это будет выглядеть», вне блока, с допустимым путём и без приписки.
+ * 0.23.14 (F62): показ понимает и приписку, и строку внутри блока, а отпечаток — нет: после пути можно было бы дописать в одобренный
+ * план что угодно. Такая строка, добавленная после быстрого одобрения, вернёт план владельцу — это безопасная сторона.
+ */
 function picturesInSamples(lines) {
   const out = new Set(); let on = false; let fence = false;
   lines.forEach((line, i) => {
@@ -307,10 +315,11 @@ export function proposalSamples(change) {
       if (fence) { cur = { title, lines: [], images: pending, terminal: TERMINAL_FENCE.test(f[1]) }; pending = []; } else { out.push(cur); closed = cur; cur = null; title = ''; }
       continue;
     }
-    if (fence) { cur.lines.push(line); continue; }
+    // 0.23.14 (F62): дизайнер кладёт «Картинка: <путь>» и внутрь блока — с допустимым путём это картинка образца, не его текст
+    if (fence) { const rel = pictureIn(line); if (rel) cur.images.push(rel); else cur.lines.push(line); continue; }
     // 0.19.0: «Картинка: <путь>» под подзаголовком — картинка образца (вне блока); относится к последнему образцу этого подзаголовка
     const pic = PICTURE.exec(line);
-    if (pic) { (title || !closed ? pending : closed.images).push(pic[1].trim()); continue; }
+    if (pic) { (title || !closed ? pending : closed.images).push(picturePath(pic[1])); continue; }
     const h = /^###\s+(.+?)\s*$/.exec(line);
     // 0.11.0: подзаголовок без блока — случай, когда пользователь ничего не видит («Пишет кто-то другой — бот молчит»)
     if (h) { if (title) out.push({ title, lines: [], images: pending }); pending = []; closed = null; title = h[1]; }
