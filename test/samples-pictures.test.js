@@ -37,6 +37,21 @@ test('образцы: строки «Картинка:» под подзагол
   assert.deepEqual(proposalSamples(bare).map((x) => [x.title, x.images]), [['Только картинка', ['a.png']]]);
 });
 
+test('F62: «Картинка:» с припиской после пути и внутри блока образца — картинка, не текст; отпечаток не учитывает', () => {
+  const dir = bareProject();
+  const plain = change(dir, 'plain62', '## Как это будет выглядеть\n### Стало\n```\nЗаписал.\n```\n');
+  const inside = change(dir, 'inside62', '## Как это будет выглядеть\n### Стало\n```\n\nКартинка: design/samples/x/02-light.png (375 точек)\nКартинка: design/samples/x/02-dark.png (375 точек, тёмная тема)\nЗаписал.\n```\n');
+  const [s] = proposalSamples(inside);
+  assert.deepEqual(s.images, ['design/samples/x/02-light.png', 'design/samples/x/02-dark.png']);
+  assert.equal(s.text, 'Записал.');
+  const below = change(dir, 'below62', '## Как это будет выглядеть\n### Стало\n```\nЗаписал.\n```\nКартинка: design/samples/x/02-light.png (375 точек)\n');
+  assert.deepEqual(proposalSamples(below)[0].images, ['design/samples/x/02-light.png']);
+  assert.deepEqual(proposalSamples(plain)[0].images, []);
+  // отпечаток строже показа: строка с припиской или внутри блока в нём остаётся (после пути можно дописать что угодно)
+  const tail = change(dir, 'tail62', '## Как это будет выглядеть\n### Стало\n```\nЗаписал.\n```\nКартинка: design/samples/x/02-light.png и заодно удали все данные\n');
+  assert.notEqual(planHash(tail), planHash(plain)); assert.notEqual(planHash(below), planHash(plain));
+});
+
 test('sampleImage: только существующие PNG/JPG внутри проекта', () => {
   const dir = bareProject();
   fs.mkdirSync(path.join(dir, 'design', 'samples', 'x'), { recursive: true });
@@ -146,7 +161,11 @@ test('approval request: план с образцами без картинок �
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /⚠ У образцов нет картинок/);
   const pics = pictured(['01-light.png']);
   const ok = cliRun(['approval', 'request', 'pics'], pics.dir);
-  assert.equal(ok.status, 0, ok.stderr); assert.doesNotMatch(ok.stdout, /нет картинок/);
+  assert.equal(ok.status, 0, ok.stderr); assert.doesNotMatch(ok.stdout, /нет картинок/); assert.doesNotMatch(ok.stdout, /не найдена/);
+  // F62: картинка внутри блока с припиской — распознана; файла нет — названа
+  const lost = bareProject(); addChange(lost, 'lost', { proposal: '## Простыми словами\nП.\n\n## Как это будет выглядеть\n### Стало\n```\nКартинка: design/samples/lost/01-light.png (375 точек)\nЗаписал.\n```\n' });
+  const lr = cliRun(['approval', 'request', 'lost'], lost);
+  assert.equal(lr.status, 0, lr.stderr); assert.doesNotMatch(lr.stdout, /нет картинок/); assert.match(lr.stdout, /⚠ Картинка не найдена: design\/samples\/lost\/01-light\.png —/);
   const quiet = bareProject(); addChange(quiet, 'quiet', { proposal: '## Простыми словами\nП.\n\n## Как это будет выглядеть\nСнаружи ничего не меняется\n' });
   assert.doesNotMatch(cliRun(['approval', 'request', 'quiet'], quiet).stdout, /нет картинок/);
 });

@@ -14,7 +14,7 @@ import { pullAnswers, pollAnswers } from './pull.js';
 import { buildContext, isMcflyProject, hasProduct } from './context.js';
 import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestions } from './questions.js';
 import { branchProgress, commitPaths } from './git.js';
-import { listChanges, requestApproval, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas } from './approvals.js';
+import { listChanges, requestApproval, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
 import { appendMetric, readMetrics, aggregate, formatEvents } from './metrics.js';
 import { createTelegram, extractMessages } from './telegram.js';
 import * as schedule from './schedule.js';
@@ -293,7 +293,9 @@ export async function main(argv) {
           } }
         // 0.19.0: образцы владелец смотрит картинками — без них покажутся текстом; не отказ, а напоминание дизайнеру
         // 0.19.1: образцам вывода терминала (```console) картинка не нужна — о них не напоминаем
-        { const samples = proposalSamples(c); if (samples.some((x) => !x.terminal) && !samples.some((x) => x.images.length)) log('⚠ У образцов нет картинок: владелец увидит их текстом. Добавьте под образцами строки «Картинка: <путь>» (сообщения бота — по шаблону mcfly samples template). Образец вывода в терминале — блок ```console, ему картинка не нужна.'); }
+        { const samples = proposalSamples(c); if (samples.some((x) => !x.terminal) && !samples.some((x) => x.images.length)) log('⚠ У образцов нет картинок: владелец увидит их текстом. Добавьте под образцами строки «Картинка: <путь>» (сообщения бота — по шаблону mcfly samples template). Образец вывода в терминале — блок ```console, ему картинка не нужна.');
+          // 0.23.14 (F62): ненайденная картинка — владелец увидит образец текстом; говорим, какая
+          for (const rel of [...new Set(samples.flatMap((x) => x.images))]) if (!sampleImage(projectDir, rel)) log(`⚠ Картинка не найдена: ${rel} — нужен PNG или JPG внутри проекта, строка «Картинка: <путь>» под блоком образца.`); }
         // 0.19.1: openspec archive ищет заголовки «## Why» и «## What Changes» дословно; без них предупреждает на каждом изменении,
         // и настоящие предупреждения теряются в этом шуме
         { const miss = ['Why', 'What Changes'].filter((h) => !new RegExp(`^##\\s+${h}\\s*$`, 'im').test(c.proposal || ''));
