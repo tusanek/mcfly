@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -55,7 +55,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   context                                         контекст состояния для агентов
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
-  ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected
+  ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
             (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
@@ -205,9 +205,11 @@ export async function main(argv) {
       const data = loadIdeas(p); if (data.error) { console.error(data.error); return 1; }
       if (sub === 'list') {
         // F51: несколько состояний, краткий вид и похожие по названию — полный список в сотни пунктов не помещается в вывод
-        const statuses = values.status ? String(values.status).split(',').map((x) => x.trim()).filter(Boolean) : [];
-        const unknown = statuses.filter((x) => !IDEA_STATUS_RU[x]);
-        if (unknown.length) { console.error(`Неизвестное состояние: ${unknown.join(', ')}. Допустимо: ${Object.keys(IDEA_STATUS_RU).join(', ')}`); return 1; }
+        // 0.23.15 (F12): и подписи из вывода списка («в списке», «взято»), и new — новые предложения
+        const words = values.status ? String(values.status).split(',').map((x) => x.trim()).filter(Boolean) : [];
+        const unknown = words.filter((x) => !ideaStatusOf(x));
+        if (unknown.length) { console.error(`Неизвестное состояние: ${unknown.join(', ')}. Допустимо: ${ideaStatusHint()}; можно подписью из списка или new (новые)`); return 1; }
+        const statuses = words.map(ideaStatusOf);
         const byStatus = data.ideas.filter((i) => !statuses.length || statuses.includes(i.status));
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
         const shown = values.like ? ideasLike(byStatus, values.like) : byStatus;

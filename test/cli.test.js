@@ -261,8 +261,19 @@ test('F51: ideas list — несколько состояний через за�
   assert.doesNotMatch(short, /причина|·/);
   const like = cli(['ideas', 'list', '--like', 'Ночной автозапуск релизов по расписанию'], dir).stdout;
   assert.match(like, /I1 /); assert.doesNotMatch(like, /I2 |I3 /);
-  const bad = cli(['ideas', 'list', '--status', 'взято'], dir);
-  assert.equal(bad.status, 1); assert.match(bad.stderr, /proposed, taken, planned, done, discuss, rejected/);
+  const bad = cli(['ideas', 'list', '--status', 'какое-то'], dir);
+  assert.equal(bad.status, 1); assert.match(bad.stderr, /proposed \(в списке\), taken \(взято\), planned/);
+});
+
+test('F12: ideas list --status понимает подписи из списка («в списке», «взято») и new', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
+  add('Автозапуск релизов'); add('Тёмная тема экрана'); add('Отчёт в чат');
+  cli(['ideas', 'set', 'I2', 'taken'], dir); cli(['ideas', 'set', 'I3', 'rejected', '--note', 'не нужно'], dir);
+  const list = (st) => cli(['ideas', 'list', '--status', st, '--short'], dir);
+  for (const st of ['new', 'в списке', 'В списке']) { const r = list(st); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^I1 \[в списке\]/m); assert.doesNotMatch(r.stdout, /I2 |I3 /); }
+  const two = list('взято, отклон').stdout;
+  assert.match(two, /I2 \[взято\]/); assert.match(two, /I3 \[отклонено\]/); assert.doesNotMatch(two, /I1 /);
 });
 
 test('F53, F57, F61: ideas list --like ищет по словам запроса — короткий запрос, часть названия, точное название', () => {
