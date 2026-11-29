@@ -77,3 +77,14 @@ test('правила: возврат пункта и проверка полом
   assert.match(read('agents/planner.md'), /--status taken,planned,done --short[\s\S]*mcfly ideas hold <Iн>/);
   assert.match(read('agents/analyst.md'), /Пункт о поломке заводи, только воспроизведя её запуском/);
 });
+
+test('F54: одно правило «Снаружи ничего не меняется» у процесса, планировщика и ревьюера — существующий ответ в новом случае, названный в «Простыми словами»', () => {
+  const read = (f) => fs.readFileSync(path.join(MCFLY_ROOT, f), 'utf8');
+  for (const f of ['skills/mcfly-process/SKILL.md', 'agents/planner.md']) {
+    assert.match(read(f), /Видимая часть \(0\.24\.1\) — новый или изменённый текст, кнопка, экран, уведомление[\s\S]*уже существующий ответ[\s\S]*«Простыми словами» назов/, f);
+  }
+  const rev = read('agents/reviewer.md');
+  assert.match(rev, /дифф даёт уже существующий ответ \(тот же текст, кнопку, экран\) в новом случае, а «Простыми словами» этот случай не называет/);
+  assert.match(rev, /уже существующий ответ в новом случае, названном в «Простыми словами», — не блокер/);
+  assert.doesNotMatch(rev, /плашка вместо экрана ошибки/);
+});
