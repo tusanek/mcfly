@@ -93,6 +93,10 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       const sized = cfg.ideas.fast_sizes?.length ? (list) => (list.length ? list.map((x) => `${x.id} [${x.size}] «${short(x.title)}»`).join(', ') : 'нет') : named;
       const marks = [first.length ? `${first.join(', ')} — владелец поднял «вперёд», планируй и делай их раньше всех` : '', ux.length ? `${ux.join(', ')} — жалобы «неудобно», планируй и делай их первыми` : '', reverts.length ? `возврат по кнопке владельца: ${reverts.join('; ')}` : ''].filter(Boolean);
       L.push(`Взятые владельцем — спланируй по порядку: ${sized(taken)}${marks.length ? ` (${marks.join('; ')})` : ''}`);
+      if (taken.length) L.push('Взятый пункт, план по которому не нужен или невозможен (проблемы нет, правит отложенное изменение, дубль), не пропускай молча: mcfly ideas hold <Iн> --note "<почему>"');
+      // 0.24.0 (F56, F11, F60): возвращённые владельцу — не работа; решение кнопкой в сводке
+      const held = d.ideas.filter((x) => x.status === 'taken' && x.held_at);
+      if (held.length) L.push(`Возвращены владельцу — не планировать, ждут его кнопки: ${held.map((x) => `${x.id} «${short(x.title)}» — ${short(x.held_note)}`).join('; ')}`);
       L.push(`Спланированы: ${by(['planned']).map((x) => `${x.id} → ${x.change}${x.parts?.length > 1 ? ` (часть ${x.parts.length})` : ''}`).join(', ') || 'нет'}`);
       // 0.18.8: пункт, который делается частями, после части снова взят — следующая часть или закрытие
       const inParts = taken.filter((x) => x.parts?.length);

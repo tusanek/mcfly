@@ -4,7 +4,7 @@ import { listChanges, setApproval, moveFirst, closeChange } from './approvals.js
 import { viewOf } from './overview.js';
 import { commandText } from './util.js';
 import { parseActionText } from './action-config.js';
-import { loadIdeas, saveIdeas, addIdea, transitionIdea, findIdea, markFirst, closeIdea, isArchived } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, transitionIdea, findIdea, markFirst, closeIdea, isArchived, unholdIdea } from './ideas.js';
 import path from 'node:path';
 import { loadFindings, saveFindings, addFinding, decideFinding, newFindings } from './findings.js';
 import { parseReminder, addReminder, cancelReminder, snoozeReminder, whenText } from './reminders.js';
@@ -101,6 +101,12 @@ export function applyMessages(p, messages, { now = new Date(), by = 'human', onR
         const take = parsed.type === 'take';
         // Старая кнопка по пункту, который уже ушёл дальше, — понятное «уже …»; «Не сейчас» по спланированному — только под планом
         const was = findIdea(idata, parsed.id);
+        // 0.24.0: «✅ Всё равно делать» под пунктом, который команда вернула (ib:Iн) — снять возврат, пункт снова в очереди на план
+        if (take && was?.status === 'taken' && was.held_at) {
+          unholdIdea(idata, was.id); ideasDirty = true;
+          appendText(p.answers, `\n## ${stamp} — всё равно делать ${was.id}\n${was.title}\n`);
+          acks.push(`✅ ${was.id} снова в работе — план пришлёт ближайший прогон`); break;
+        }
         const already = was && ALREADY[was.status]?.(take);
         if (already) { acks.push(`ℹ️ ${was.id} ${already}`); break; }
         const { idea, error } = transitionIdea(idata, parsed.id, take ? 'taken' : 'discuss', { actor: 'bot', note: parsed.note || '', now });
