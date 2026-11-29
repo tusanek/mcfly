@@ -305,7 +305,9 @@ export function finishMessage(cfg, record, p) {
   };
   let text = assemble(1500);
   for (let k = 1200; text.length > MESSAGE_MAX && k >= PLAIN_MIN; k -= 300) text = assemble(k);
-  return { text: truncate(text, MESSAGE_MAX), keyboard: [...summaryKeyboard(p, cfg), ...undo] };
+  // 0.24.2 (F64): не обрезаем — при многих вопросах обрезка срезала последние вопросы и «Дальше»; длинный текст отправка делит
+  // на несколько сообщений по строкам (telegram.js chunk), кнопки — под последним
+  return { text, keyboard: [...summaryKeyboard(p, cfg), ...undo] };
 }
 
 /**
