@@ -335,13 +335,24 @@ export function proposalSamples(change) {
 }
 
 // F50: слово-маркер целиком — «последовательно» и «послезавтра» зависимостью не считаются
-const DEP_LINE = /(?<![а-яё])(после|поверх|зависит|требует|строится на)(?![а-яё])/i;
+const DEP_WORD = '(?:после|поверх|зависит|требует|строится на)';
+const DEP_LINE = new RegExp(`(?<![а-яё])${DEP_WORD}(?![а-яё])`, 'i');
+// F59: предложение, где план говорит, что с изменением не пересекается, — в нём зависимость только у имени сразу за маркером
+const NEGATION = /(?<![а-яё])(не\s+(пересека|завис[ия]т|требует|трогает|трогают|мешает)|независим)/i;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Имена других изменений из others, на которые план change ссылается строкой с «после», «поверх», «зависит», «требует». */
+/**
+ * Имена других изменений из others, на которые план change ссылается как на зависимость: «после», «поверх», «зависит», «требует»,
+ * «строится на». 0.23.17 (F59): по предложениям, а не по строкам — «пересобирать после слияния» в конце длинной строки не делает
+ * зависимостью имена из её начала; в предложении с «не пересекается», «не зависит» считается только имя сразу за маркером
+ * («после `a` и `b`»), а «не зависит от `a`» — не зависимость.
+ */
 export function dependsOn(change, others) {
-  const text = `${change.proposal || ''}\n${readText(path.join(change.dir, 'tasks.md'), '')}`.split('\n').filter((l) => DEP_LINE.test(l)).join('\n');
-  if (!text) return [];
-  return others.filter((o) => o.name !== change.name && new RegExp(`(^|[^a-z0-9-])${esc(o.name)}([^a-z0-9-]|$)`, 'i').test(text)).map((o) => o.name);
+  const text = `${change.proposal || ''}\n${readText(path.join(change.dir, 'tasks.md'), '')}`;
+  const sentences = text.split(/\n|(?<=[.!?])\s+/).filter((x) => DEP_LINE.test(x));
+  if (!sentences.length) return [];
+  const named = (x, n) => new RegExp(`(^|[^a-z0-9-])${esc(n)}([^a-z0-9-]|$)`, 'i').test(x);
+  const right = (x, n) => new RegExp(`(?<![а-яё])(?<!не\\s)${DEP_WORD}(?![а-яё])\\s+(?:(?:от|на|изменения|изменений)\\s+)?(?:\`?[a-z0-9-]+\`?\\s*(?:,|и)\\s*)*\`?${esc(n)}\`?(?![a-z0-9-])`, 'i').test(x);
+  return others.filter((o) => o.name !== change.name && sentences.some((x) => (NEGATION.test(x) ? right(x, o.name) : named(x, o.name)))).map((o) => o.name);
 }
 
 /**
