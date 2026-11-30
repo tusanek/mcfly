@@ -58,7 +58,7 @@ test('контекст прогона: «Разросшиеся требован
 });
 
 test('настройки specs: по умолчанию 6000 знаков и 100 КБ; не число — ошибка', () => {
-  assert.deepEqual(parseConfig('project: demo\n').specs, { requirement_max: 6000, file_max_kb: 100 });
+  assert.equal(parseConfig('project: demo\n').specs.requirement_max, 6000); assert.equal(parseConfig('project: demo\n').specs.file_max_kb, 100);
   assert.throws(() => parseConfig('project: demo\nspecs:\n  requirement_max: много\n'), /specs\.requirement_max/);
 });
 
@@ -68,4 +68,66 @@ test('правила: требование — общее правило, пер
   assert.match(read('agents/planner.md'), /Требование из «Разросшиеся требования» контекста не удлиняй/);
   assert.match(read('skills/mcfly-process/SKILL.md'), /Варианты одного правила \(0\.25\.0\)[\s\S]*«Пересмотреть правило <какое> целиком»/);
   assert.match(read('agents/analyst.md'), /не новый пункт S, а один пункт «Пересмотреть правило целиком»/);
+});
+
+// --- 0.26.0: сжатие требования ---
+import { condenseCheck } from '../src/specs.js';
+import { expireApprovals, isAutoApprovable } from '../src/approvals.js';
+import { summaryData } from '../src/summary.js';
+
+const condenseProject = () => {
+  const dir = bareProject();
+  fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), 'project: demo\nspecs:\n  requirement_max: 1000\n  file_max_kb: 0\n');
+  writeSpec(dir, 'measures', req('Прошедший день', 120) + req('Вес', 2));
+  return dir;
+};
+const condenseChange = (dir, name, delta) => {
+  const cdir = addChange(dir, name, { proposal: '## Простыми словами\nСжать правило.\n\n## Как это будет выглядеть\nСнаружи ничего не меняется.\n' });
+  fs.mkdirSync(path.join(cdir, 'specs', 'measures'), { recursive: true });
+  fs.writeFileSync(path.join(cdir, 'specs', 'measures', 'spec.md'), delta);
+  return listChanges(paths(dir).openspecChanges).find((x) => x.name === name);
+};
+const GOOD = `## REMOVED Requirements\n### Requirement: Прошедший день\n**Reason**: разрослось\n**Migration**: «День во фразе», таблица в тестах\n\n## ADDED Requirements\n${req('День во фразе', 3)}`;
+
+test('condenseCheck: старое убрано (REMOVED), новое короче; иначе понятный отказ', () => {
+  const dir = condenseProject();
+  const ok = condenseCheck(condenseChange(dir, 'ok', GOOD), dir, small, 'measures/Прошедший день');
+  assert.equal(ok.error, undefined); assert.ok(ok.after < ok.before); assert.deepEqual(ok.warnings, []);
+  assert.match(condenseCheck(condenseChange(dir, 'mod', `## MODIFIED Requirements\n${req('Прошедший день', 3)}`), dir, small, 'measures/Прошедший день').error, /дельта не убирает «Прошедший день»/);
+  assert.match(condenseCheck(condenseChange(dir, 'long', GOOD.replace(req('День во фразе', 3), req('День во фразе', 200))), dir, small, 'measures/Прошедший день').error, /новое не короче старого/);
+  assert.match(condenseCheck(condenseChange(dir, 'x', GOOD), dir, small, 'measures/Нет такого').error, /нет требования «Нет такого»/);
+  assert.match(condenseCheck(condenseChange(dir, 'y', GOOD), dir, small, 'без-области').error, /--condense "<область>\/<имя требования>"/);
+});
+
+test('approval request --condense: запрос владельцу с «было/станет», без одобрения молчанием; карточка в сводке', () => {
+  const dir = condenseProject(); const p = paths(dir); condenseChange(dir, 'condense-day', GOOD);
+  const r = cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день'], dir);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /сжатие требования «Прошедший день» \(measures\): было \d+ знаков, станет \d+\. Одобряет только владелец/);
+  const c = listChanges(p.openspecChanges).find((x) => x.name === 'condense-day');
+  assert.equal(c.mcfly.approval, 'pending'); assert.equal(c.mcfly.condense.name, 'Прошедший день');
+  const cfgDir = parseConfig(fs.readFileSync(p.config, 'utf8'));
+  assert.equal(isAutoApprovable(c, cfgDir), false);
+  assert.deepEqual(expireApprovals([c], cfgDir, new Date(Date.now() + 30 * 86400_000)), []);
+  assert.ok(summaryData(p, cfgDir).need.some((x) => /сжатие требования «Прошедший день» \(measures\): было \d+ знаков, станет \d+, поведение не меняется/.test(x)));
+  assert.equal(cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день', '--idea', 'I1'], dir).status, 1);
+});
+
+test('контекст: предлагает сжать самое длинное, пока нет открытого сжатия; condense: false — не предлагает', () => {
+  const dir = condenseProject(); const p = paths(dir); const conf = parseConfig(fs.readFileSync(p.config, 'utf8'));
+  assert.match(buildContext(p, conf), /Сжатие требований: если после работы по плану остаётся время, спланируй сжатие одного требования — «Прошедший день» \(measures, \d+ знаков\)[\s\S]*--condense "measures\/Прошедший день"/);
+  assert.doesNotMatch(buildContext(p, { ...conf, specs: { ...conf.specs, condense: false } }), /Сжатие требований/);
+  condenseChange(dir, 'condense-day', GOOD);
+  assert.equal(cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день'], dir).status, 0);
+  const ctx = buildContext(p, conf);
+  assert.match(ctx, /Сжатие требований: condense-day — «Прошедший день» \(ждёт одобрения владельца\)\. Новое сжатие не начинай/);
+  assert.doesNotMatch(ctx, /спланируй сжатие одного/);
+});
+
+test('правила сжатия: скилл, планировщик, тестировщик, ревьюер', () => {
+  const read = (f) => fs.readFileSync(path.join(MCFLY_ROOT, f), 'utf8');
+  assert.match(read('skills/mcfly-openspec/SKILL.md'), /## Сжатие требования \(0\.26\.0\)[\s\S]*Ни один случай не теряется[\s\S]*--condense/);
+  assert.match(read('agents/planner.md'), /Сжатие требования, если его предлагает контекст/);
+  assert.match(read('agents/tester.md'), /Сжатие требования \(в `\.openspec\.yaml` есть `condense`/);
+  assert.match(read('agents/reviewer.md'), /4a\. Сжатие требования/);
+  assert.deepEqual(parseConfig('project: demo\n').specs, { requirement_max: 6000, file_max_kb: 100, condense: true });
 });

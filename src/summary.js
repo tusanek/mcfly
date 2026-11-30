@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { readText, fmtShort, fmtDay, fmtDuration, truncate, pad2 } from './util.js';
 import { readMetrics, aggregate, formatEvents, runStats } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
-import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, pausedUntil, proposalExcerpt, approvalDeadline, isAutoApprovable, proposalSamples, archivedSince } from './approvals.js';
+import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, pausedUntil, proposalExcerpt, approvalDeadline, isAutoApprovable, condenseNote, proposalSamples, archivedSince } from './approvals.js';
 import { loadIdeas, ideasBrief } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
@@ -298,7 +298,7 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
     // 0.17.0: план, который команда вернула владельцу, — не «одобрить», а вопрос с причиной
     if (c.mcfly.held) { need.push(`Команда вернула вам план <b>${changeTitle(p, c, escHtml)}</b>: ${escHtml(truncate(String(c.mcfly.note || 'без пояснения').replace(/\s+/g, ' '), 300))} — кнопки ниже: всё равно делать или закрыть без работы`); continue; }
     // 0.9.0: без служебного имени; у изменения без пункта списка название и есть начало описания — не повторяем
-    need.push(`Одобрить ${c.mcfly.idea ? `<b>${changeTitle(p, c, escHtml)}</b>: ` : `<b>${labels.get(c.name)}</b>: `}${inline(proposalExcerpt(c, EXCERPT))}${isAutoApprovable(c, cfg) ? ` (авто-одобрение ${fmtShort(approvalDeadline(c, cfg))})` : ''}`);
+    need.push(`Одобрить ${c.mcfly.idea ? `<b>${changeTitle(p, c, escHtml)}</b>: ` : `<b>${labels.get(c.name)}</b>: `}${inline(proposalExcerpt(c, EXCERPT))}${escHtml(condenseNote(c))}${isAutoApprovable(c, cfg) ? ` (авто-одобрение ${fmtShort(approvalDeadline(c, cfg))})` : ''}`);
   }
   // 0.24.0 (F56, F11, F60): взятый пункт, который команда вернула без плана, — вопрос с пояснением и кнопками ниже
   for (const x of cfg.ideas?.enabled ? ideaList.filter((i) => i.status === 'taken' && i.held_at) : []) {
