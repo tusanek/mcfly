@@ -14,6 +14,7 @@ import { pullAnswers, pollAnswers } from './pull.js';
 import { buildContext, isMcflyProject, hasProduct } from './context.js';
 import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestions } from './questions.js';
 import { branchProgress, commitPaths } from './git.js';
+import { oversizeInChange } from './specs.js';
 import { listChanges, requestApproval, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
 import { appendMetric, readMetrics, aggregate, formatEvents } from './metrics.js';
 import { createTelegram, extractMessages } from './telegram.js';
@@ -306,6 +307,10 @@ export async function main(argv) {
           } }
         // 0.19.0: образцы владелец смотрит картинками — без них покажутся текстом; не отказ, а напоминание дизайнеру
         // 0.19.1: образцам вывода терминала (```console) картинка не нужна — о них не напоминаем
+        // 0.25.0 (F66): план дописывает разросшееся требование — предупреждение (не отказ): предложить общее правило вместо ещё одного случая
+        { const big = oversizeInChange(c, projectDir, cfg);
+          for (const r of big.reqs) log(`⚠ Требование «${r.name}» (${r.area}) после плана — ${r.chars} знаков, предел ${cfg.specs.requirement_max}. Не дописывайте ещё один случай: перечни форм — в таблицу примеров в тестах, в требовании — общее правило; если правило разрослось — предложите пересмотр отдельным пунктом.`);
+          for (const f of big.files) log(`⚠ Файл требований ${f.area} уже ${f.kb} КБ, предел ${cfg.specs.file_max_kb}: дописывайте короче, разросшиеся требования — на пересмотр.`); }
         { const samples = proposalSamples(c); if (samples.some((x) => !x.terminal) && !samples.some((x) => x.images.length)) log('⚠ У образцов нет картинок: владелец увидит их текстом. Добавьте под образцами строки «Картинка: <путь>» (сообщения бота — по шаблону mcfly samples template). Образец вывода в терминале — блок ```console, ему картинка не нужна.');
           // 0.23.14 (F62): ненайденная картинка — владелец увидит образец текстом; говорим, какая
           for (const rel of [...new Set(samples.flatMap((x) => x.images))]) if (!sampleImage(projectDir, rel)) log(`⚠ Картинка не найдена: ${rel} — нужен PNG или JPG внутри проекта, строка «Картинка: <путь>» под блоком образца.`); }

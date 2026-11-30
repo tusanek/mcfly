@@ -82,6 +82,12 @@ worktree:
 #   browser: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 #   dark: false
 
+# Размер требований OpenSpec (0.25.0): требование длиннее requirement_max знаков или файл требований больше file_max_kb КБ —
+# mcfly approval request предупреждает, а контекст прогона показывает их; 0 — не проверять.
+# specs:
+#   requirement_max: 6000
+#   file_max_kb: 100
+
 # Житель (0.23.0): проходит весь продукт как владелец раз в every_runs удачных прогонов; 0 — только по просьбе «проживи» в боте.
 # dweller:
 #   every_runs: 6
