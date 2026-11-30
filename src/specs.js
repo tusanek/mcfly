@@ -54,3 +54,28 @@ export function oversizeInChange(change, projectDir, cfg) {
   }
   return { reqs, files };
 }
+
+/**
+ * 0.26.0 (F66): план «сжать требование» — `approval request <имя> --condense "<область>/<требование>"`. Проверяет, что дельта
+ * изменения убирает это требование (REMOVED) и добавляет вместо него более короткое (ADDED). Возвращает
+ * { error } или { area, name, before, after, warnings: [] }; before/after — знаки до и после.
+ */
+export function condenseCheck(change, projectDir, cfg, target) {
+  const t = String(target || ''); const i = t.indexOf('/');
+  if (i <= 0 || i === t.length - 1) return { error: 'нужно --condense "<область>/<имя требования>"' };
+  const area = t.slice(0, i).trim(); const name = t.slice(i + 1).trim();
+  let main = ''; try { main = fs.readFileSync(path.join(projectDir, 'openspec', 'specs', area, 'spec.md'), 'utf8'); } catch { return { error: `нет файла требований области ${area}` }; }
+  const old = requirementsOf(main).find((r) => r.name === name);
+  if (!old) return { error: `в области ${area} нет требования «${name}»` };
+  let delta = ''; try { delta = fs.readFileSync(path.join(change.dir, 'specs', area, 'spec.md'), 'utf8'); } catch { return { error: `в изменении нет дельты specs/${area}/spec.md` }; }
+  const section = (h) => (new RegExp(`^##\\s+${h} Requirements\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'im').exec(delta) || [])[1] || '';
+  if (!requirementsOf(`## x\n${section('REMOVED')}`).some((r) => r.name === name)) return { error: `дельта не убирает «${name}»: старое требование — в «## REMOVED Requirements» (с **Reason** и **Migration**), короткое — под новым именем в «## ADDED Requirements»` };
+  const added = requirementsOf(`## x\n${section('ADDED')}`);
+  if (!added.length) return { error: 'в дельте нет «## ADDED Requirements» с коротким требованием вместо старого' };
+  const after = added.reduce((s, r) => s + r.chars, 0);
+  if (after >= old.chars) return { error: `новое не короче старого: было ${old.chars} знаков, станет ${after}` };
+  const max = Number(cfg.specs?.requirement_max) || 0;
+  const warnings = max ? added.filter((r) => r.chars > max).map((r) => `«${r.name}» — ${r.chars} знаков, длиннее предела ${max}`) : [];
+  if (section('MODIFIED').trim()) warnings.push('дельта ещё и меняет другие требования (MODIFIED) — сжатие лучше делать отдельно от правок поведения');
+  return { area, name, before: old.chars, after, warnings };
+}

@@ -119,7 +119,15 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   const big = oversizeSpecs(p.projectDir, cfg);
   if (big.reqs.length || big.files.length) {
     const reqs = big.reqs.slice(0, 5).map((r) => `${r.area} / «${truncate(r.name, 80)}» — ${r.chars} знаков`);
-    L.push('', `Разросшиеся требования (предел ${cfg.specs.requirement_max} знаков, файл ${cfg.specs.file_max_kb} КБ): ${[...reqs, ...(big.reqs.length > 5 ? [`ещё ${big.reqs.length - 5}`] : []), ...(big.files.length ? [`файлы ${big.files.map((f) => `${f.area} ${f.kb} КБ`).join(', ')}`] : [])].join('; ')}. Не дописывай в них новые случаи: в требовании — общее правило, перечни форм — в таблицу примеров в тестах; правило разрослось — пересмотр отдельным пунктом.`);
+    const line = `Разросшиеся требования (предел ${cfg.specs.requirement_max} знаков, файл ${cfg.specs.file_max_kb} КБ): ${[...reqs, ...(big.reqs.length > 5 ? [`ещё ${big.reqs.length - 5}`] : []), ...(big.files.length ? [`файлы ${big.files.map((f) => `${f.area} ${f.kb} КБ`).join(', ')}`] : [])].join('; ')}. Не дописывай в них новые случаи: в требовании — общее правило, перечни форм — в таблицу примеров в тестах; правило разрослось — пересмотр отдельным пунктом.`;
+    L.push('', line);
+    // 0.26.0 (F66): сжатие — по одному: пока прошлое ждёт одобрения или в работе, новое не начинать
+    if (cfg.specs.condense && big.reqs.length) {
+      const open = listChanges(p.openspecChanges).filter((c) => c.mcfly.condense && c.mcfly.approval !== 'rejected');
+      const next = big.reqs.find((r) => !open.some((c) => c.mcfly.condense.area === r.area && c.mcfly.condense.name === r.name));
+      if (open.length) L.push(`Сжатие требований: ${open.map((c) => `${c.name} — «${truncate(c.mcfly.condense.name, 80)}» (${c.mcfly.approval === 'approved' ? 'одобрено, сделай в обычном порядке' : 'ждёт одобрения владельца'})`).join('; ')}. Новое сжатие не начинай.`);
+      else if (next) L.push(`Сжатие требований: если после работы по плану остаётся время, спланируй сжатие одного требования — «${truncate(next.name, 80)}» (${next.area}, ${next.chars} знаков); как — раздел «Сжатие требования» скилла mcfly-openspec. Запрос: mcfly approval request <имя> --condense "${next.area}/${next.name}". Одно за раз, одобряет владелец.`);
+    }
   }
   L.push('', `Открытые вопросы к человеку (${q.length}):`);
   for (const x of q) L.push(`- ${x.id} [${x.category}] ${x.text} — ${autoDefault(cfg, x.category) ? `по умолчанию: ${x.default || '(нет)'} — срок ${fmtShort(new Date(x.deadline_at))}` : 'без ответа по умолчанию: не выполнять, ждать решения человека'}`);

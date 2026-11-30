@@ -13,7 +13,7 @@ import { buildLeadPrompt, MCFLY_ROOT } from './prompt.js';
 import { appendMetric, runStats, readMetrics } from './metrics.js';
 import { activeDayHandoff, latestShift, renderAutoHandoff, writeShift, shiftFileName } from './shift-files.js';
 import { loadQuestions, saveQuestions, expireQuestions, openQuestions } from './questions.js';
-import { listChanges, expireApprovals, approvedWithWork, pendingApprovals, proposalExcerpt, approvalDeadline, isAutoApprovable, isPaused, archivedSince, recheckFast, fastPlanIntact, FAST_BY } from './approvals.js';
+import { listChanges, expireApprovals, approvedWithWork, pendingApprovals, proposalExcerpt, approvalDeadline, isAutoApprovable, condenseNote, isPaused, archivedSince, recheckFast, fastPlanIntact, FAST_BY } from './approvals.js';
 import { pullAnswers, errorLine, spawnDayRun } from './pull.js';
 import { createTelegram } from './telegram.js';
 import { ensureVpn } from './vpn.js';
@@ -251,7 +251,7 @@ function decisionLines(cfg, p, changes) {
   for (const c of pendingApprovals(changes)) {
     // 0.17.0: план, который команда вернула владельцу, — не «одобрить», а вопрос с причиной
     if (c.mcfly.held) { out.push(`↩ Команда вернула вам план ${changeTitle(p, c)}: ${truncate(String(c.mcfly.note || 'без пояснения').replace(/\s+/g, ' '), QUESTION_MAX)}. Кнопки ниже: всё равно делать или закрыть без работы`); continue; }
-    out.push(`📋 Одобрить ${c.mcfly.idea ? `${changeTitle(p, c)}: ` : `${labels.get(c.name)}: `}${proposalExcerpt(c, EXCERPT_MAX)}${isAutoApprovable(c, cfg) ? ` (авто-одобрение ${fmtShort(approvalDeadline(c, cfg))})` : ''}`);
+    out.push(`📋 Одобрить ${c.mcfly.idea ? `${changeTitle(p, c)}: ` : `${labels.get(c.name)}: `}${proposalExcerpt(c, EXCERPT_MAX)}${condenseNote(c)}${isAutoApprovable(c, cfg) ? ` (авто-одобрение ${fmtShort(approvalDeadline(c, cfg))})` : ''}`);
   }
   const found = pendingFindings(p, cfg);
   if (found) out.push(`📮 Находки для доработки mcfly: ${found} — передать их или нет, решите по кнопке «Находки»`);
