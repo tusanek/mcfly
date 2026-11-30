@@ -248,3 +248,33 @@ test('0.18.8 пункт, который владелец вернул во вз�
     assert.match(planIdeaPart({ ideas: [{ id: 'I2', status: 'proposed' }] }, 'I2', 'x').error, /не взят/);
   });
 });
+
+test('F65: «часть 1 из 2» без --part — после архивации пункт снова взят с готовой частью; сверка архива при командах ideas и в контексте', async () => {
+  const { buildContext } = await import('../src/context.js');
+  const { loadConfig } = await import('../src/config.js');
+  const dir = projectWithTaken(2); const p = paths(dir);
+  addChange155(dir, 'frame-1', { proposal: '## Простыми словами\nРамка тренировки, часть 1 из 2: дни и время. Во второй части — правка готовых планов.\n\nСнаружи ничего не меняется.\n' });
+  addChange155(dir, 'whole', { proposal: '## Простыми словами\nЦеликом.\n\nСнаружи ничего не меняется.\n' });
+  assert.equal(cli155(['approval', 'request', 'frame-1', '--idea', 'I1'], dir).status, 0);
+  assert.equal(cli155(['approval', 'request', 'whole', '--idea', 'I2'], dir).status, 0);
+  archive(dir, 'frame-1'); archive(dir, 'whole');
+  // сразу после архивации, до конца прогона: список уже верный
+  const list = cli155(['ideas', 'list', '--short'], dir);
+  assert.match(list.stdout, /^I1 \[взято\]/m); assert.match(list.stdout, /^I2 \[сделано\]/m);
+  assert.deepEqual(ideasOf(dir)[0].parts, ['frame-1']);
+  assert.match(buildContext(p, loadConfig(p.config)), /Делаются частями: I1 — готово 1 \(frame-1\)/);
+  // команда по привычке закрывает пункт сама — не ошибка
+  const again = cli155(['ideas', 'done', 'I2', '--change', 'whole'], dir, { MCFLY_RUN_ID: 'r' });
+  assert.equal(again.status, 0, again.stderr); assert.match(again.stdout, /I2: уже сделано \(whole\)/);
+});
+
+test('F65: сверка в контексте прогона — без записи в файл', async () => {
+  const { buildContext } = await import('../src/context.js');
+  const { loadConfig } = await import('../src/config.js');
+  const dir = projectWithTaken(1); const p = paths(dir);
+  addChange155(dir, 'one', { proposal: '## Простыми словами\nОдно.\n\nСнаружи ничего не меняется.\n' });
+  assert.equal(cli155(['approval', 'request', 'one', '--idea', 'I1'], dir).status, 0);
+  archive(dir, 'one');
+  assert.match(buildContext(p, loadConfig(p.config)), /Спланированы: нет/);
+  assert.equal(ideasOf(dir)[0].status, 'planned', 'контекст только читает');
+});

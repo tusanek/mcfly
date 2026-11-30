@@ -6,7 +6,7 @@ import { branchProgress, teamWorktrees } from './git.js';
 import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
-import { loadIdeas, takenInOrder } from './ideas.js';
+import { loadIdeas, takenInOrder, syncDoneIdeas } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
 
 export function isMcflyProject(p) { return exists(p.config); }
@@ -78,7 +78,9 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   }
   if (cfg.ideas?.enabled) {
     // 0.7.0: новые изменения — только по взятым владельцем пунктам; отложенные и отклонённые решает владелец в сессии
-    const d = loadIdeas(p); const by = (s) => d.ideas.filter((x) => s.includes(x.status));
+    // 0.24.4 (F65): архив сверяется и здесь — только в памяти, файл пишет команда ideas или конец прогона
+    const d = loadIdeas(p); if (!d.error) syncDoneIdeas(d, p.openspecChanges, now, { archivedOnly: true });
+    const by = (s) => d.ideas.filter((x) => s.includes(x.status));
     // Названия пишут владелец и команда (в том числе по страницам из интернета): в контекст — одной строкой и коротко.
     const short = (s) => truncate(String(s || '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim(), 120);
     const named = (list) => (list.length ? list.map((x) => `${x.id} «${short(x.title)}»`).join(', ') : 'нет');

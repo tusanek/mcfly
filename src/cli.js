@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, holdIdea } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, holdIdea, syncDoneIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -204,6 +204,8 @@ export async function main(argv) {
     }
     case 'ideas': {
       const data = loadIdeas(p); if (data.error) { console.error(data.error); return 1; }
+      // 0.24.4 (F65): архив сверяется при каждой команде ideas, а не только в конце прогона — сразу после архивации список верный
+      { const before = JSON.stringify(data.ideas); syncDoneIdeas(data, p.openspecChanges, now, { archivedOnly: true }); if (JSON.stringify(data.ideas) !== before) saveIdeas(p, data); }
       if (sub === 'list') {
         // F51: несколько состояний, краткий вид и похожие по названию — полный список в сотни пунктов не помещается в вывод
         // 0.23.15 (F12): и подписи из вывода списка («в списке», «взято»), и new — новые предложения
@@ -240,13 +242,15 @@ export async function main(argv) {
         // 0.23.8 (F48): несколько пунктов через запятую, как у approval request --idea; ошибка в одном — не сохраняется ничего
         const ids = [...new Set(String(rest[0] || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
         if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
-        const closed = [];
+        const closed = []; const already = [];
         for (const id of ids) {
           const r = closeIdeaByChange(data, id, values.change, p.openspecChanges, now);
+          // 0.24.4 (F65): пункт уже закрыт тем же изменением (сверка архива) — не ошибка
+          if (r.error === 'уже сделано' && r.idea?.change === values.change) { already.push(r.idea); continue; }
           if (!r.idea || r.error) { console.error(`${id}: ${r.error}${ids.length > 1 ? ' — ни один пункт не закрыт' : ''}`); return 1; }
           closed.push(r.idea);
         }
-        saveIdeas(p, data); for (const x of closed) log(`${x.id}: сделано (${x.change})`); return 0;
+        saveIdeas(p, data); for (const x of closed) log(`${x.id}: сделано (${x.change})`); for (const x of already) log(`${x.id}: уже сделано (${x.change})`); return 0;
       }
       if (sub === 'first') {
         // 0.16.0: порядок очереди — решение владельца, в прогоне команды запрещено
