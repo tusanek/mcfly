@@ -285,3 +285,19 @@ test('0.11.0: ящик находок — только файл .md в дома�
   assert.match(r.error, /ящик должен быть файлом \.md \(findings\.inbox/); assert.equal(r.item.status, 'new');
   assert.equal(fs.existsSync(path.join(home, '.zshrc')), false);
 });
+
+test('F64: итог прогона со многими вопросами не обрывается — все вопросы и «Дальше», текст делится на сообщения при отправке', async () => {
+  const { loadQuestions: lq, saveQuestions: sq, addQuestion: aq } = await import('../src/questions.js');
+  const { chunk } = await import('../src/telegram.js');
+  const dir = bareProject(); const p = paths(dir);
+  const data = lq(p);
+  for (let i = 0; i < 14; i++) aq(data, { category: 'spec', text: `вопрос ${i + 1}: ${'подробности '.repeat(30)}`, defaultAnswer: `ответ ${'по умолчанию '.repeat(25)}` }, cfg);
+  sq(p, data);
+  const text = finishMessage(cfg, record(), p).text;
+  assert.ok(text.length > 4000, `длинный итог: ${text.length}`);
+  for (let i = 1; i <= 14; i++) assert.match(text, new RegExp(`❓ Q${i}: вопрос ${i}:`));
+  assert.match(text, /\nДальше: /);
+  const parts = chunk(text);
+  assert.ok(parts.length > 1 && parts.every((x) => x.length <= 4000));
+  assert.equal(parts.join('\n'), text);
+});
