@@ -159,18 +159,36 @@ export function markFirst(data, id, now = new Date()) {
   idea.first_at = now.toISOString();
   return { idea, error: null };
 }
+/** Папка изменения в архиве (`<имя>` или `<дата>-<имя>`) или null. */
+function archivedDir(changesDir, name) {
+  let dirs = []; try { dirs = fs.readdirSync(path.join(changesDir, 'archive'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { /* архива нет */ }
+  const hit = dirs.filter((d) => d === name || d.replace(/^\d{4}-\d{2}-\d{2}-/, '') === name).sort().at(-1);
+  return hit ? path.join(changesDir, 'archive', hit) : null;
+}
+/** 0.24.4 (F65): план заархивированного изменения называет себя не последней частью («часть 1 из 2») — { k, n } или null. */
+function partOf(changesDir, name) {
+  const dir = archivedDir(changesDir, name); if (!dir) return null;
+  let text = ''; try { text = fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'); } catch { return null; }
+  const m = /(?<![а-яё])част[ьи]\s+(\d+)\s+из\s+(\d+)(?![а-яё\d])/i.exec(text);
+  return m && Number(m[1]) < Number(m[2]) ? { k: Number(m[1]), n: Number(m[2]) } : null;
+}
 /**
  * Спланированные пункты, чьё изменение ушло из openspec/changes (заархивировано), — сделаны.
  * 0.18.8: пункт, который делается частями (parts), после части не закрывается, а снова становится взятым — команда
  * планирует следующую часть (`approval request --idea <Iн> --part`) или закрывает его после последней (`mcfly ideas done`).
  */
-export function syncDoneIdeas(data, changesDir, now = new Date()) {
+export function syncDoneIdeas(data, changesDir, now = new Date(), { archivedOnly = false } = {}) {
   const done = [];
   for (const x of data.ideas) {
     if (x.status !== 'planned' || !x.change) continue;
     let alive = false; try { alive = fs.statSync(path.join(changesDir, x.change)).isDirectory(); } catch {}
     if (alive) continue;
+    // 0.24.4: сверка по ходу прогона (команды ideas, контекст) закрывает только по изменению в архиве — не по пропавшей папке
+    if (archivedOnly && !archivedDir(changesDir, x.change)) continue;
     if (x.parts?.length) { Object.assign(x, { status: 'taken', decided_at: now.toISOString() }); continue; }
+    // 0.24.4 (F65): план части («часть 1 из 2»), запрошенный без --part, — не закрывает пункт: он снова взят, часть записана
+    const part = partOf(changesDir, x.change);
+    if (part) { Object.assign(x, { status: 'taken', parts: [x.change], decided_at: now.toISOString() }); continue; }
     if (!transitionIdea(data, x.id, 'done', { actor: 'team', now }).error) done.push(x);
   }
   return done;
