@@ -6,6 +6,7 @@ import { branchProgress, teamWorktrees } from './git.js';
 import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
+import { oversizeSpecs } from './specs.js';
 import { loadIdeas, takenInOrder, syncDoneIdeas } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
 
@@ -114,6 +115,12 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     L.push('', `Находки для доработки самого mcfly (mcfly finding add): ждут решения владельца ${wait.length}${wait.length ? ` — не дублируй: ${wait.map((x) => `${x.id} «${truncate(x.text, 80)}»`).join(', ')}` : ''}`);
   }
   const q = openQuestions(loadQuestions(p));
+  // 0.25.0 (F66): разросшиеся требования — не дописывать в них новые случаи
+  const big = oversizeSpecs(p.projectDir, cfg);
+  if (big.reqs.length || big.files.length) {
+    const reqs = big.reqs.slice(0, 5).map((r) => `${r.area} / «${truncate(r.name, 80)}» — ${r.chars} знаков`);
+    L.push('', `Разросшиеся требования (предел ${cfg.specs.requirement_max} знаков, файл ${cfg.specs.file_max_kb} КБ): ${[...reqs, ...(big.reqs.length > 5 ? [`ещё ${big.reqs.length - 5}`] : []), ...(big.files.length ? [`файлы ${big.files.map((f) => `${f.area} ${f.kb} КБ`).join(', ')}`] : [])].join('; ')}. Не дописывай в них новые случаи: в требовании — общее правило, перечни форм — в таблицу примеров в тестах; правило разрослось — пересмотр отдельным пунктом.`);
+  }
   L.push('', `Открытые вопросы к человеку (${q.length}):`);
   for (const x of q) L.push(`- ${x.id} [${x.category}] ${x.text} — ${autoDefault(cfg, x.category) ? `по умолчанию: ${x.default || '(нет)'} — срок ${fmtShort(new Date(x.deadline_at))}` : 'без ответа по умолчанию: не выполнять, ждать решения человека'}`);
   const answers = readText(p.answers, '').trim();

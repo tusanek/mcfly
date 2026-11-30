@@ -43,6 +43,8 @@ export const DEFAULT_CONFIG = {
   stand: { command: '', port: 8791, ready_seconds: 20, path: '/' },
   // Житель (0.23.0): проходит весь продукт как владелец раз в every_runs удачных прогонов; 0 — только по просьбе («проживи» в боте)
   dweller: { every_runs: 0 },
+  // Размер требований OpenSpec (0.25.0): длиннее requirement_max знаков или файл больше file_max_kb КБ — предупреждение и строка в контексте; 0 — не проверять
+  specs: { requirement_max: 6000, file_max_kb: 100 },
   // Находки для доработки самого mcfly (0.11.0): агенты и сессии регистрируют, владелец одобряет в боте, одобренное — в общий ящик inbox
   findings: { enabled: true, inbox: '~/mcfly-inbox.md' },
   // Сводка коротким роликом с голосом (0.12.0): после текста сводки, отдельным сообщением; pronounce — { слово: как прочитать }
@@ -117,6 +119,7 @@ export function validate(cfg) {
       // слишком широкое правило или оболочка и интерпретатор (sh, node -e, python -c…) — снимало бы проверку почти со всего
       if (!m || words.length < 2 || /[;&|`$<>\n]/.test(m[1]) || ALLOW_DENY.has(path.basename(words[0]))) errors.push(`run.allow: «${r}» — нужно узкое правило Bash(<команда с подкомандой> …) без оболочек и интерпретаторов, например Bash(npm run build --prefix *)`); } }
   if (!(Number.isInteger(cfg.dweller?.every_runs) && cfg.dweller.every_runs >= 0)) errors.push('dweller.every_runs: целое число от 0 (0 — только по просьбе владельца)');
+  for (const k of ['requirement_max', 'file_max_kb']) if (!(Number.isInteger(cfg.specs?.[k]) && cfg.specs[k] >= 0)) errors.push(`specs.${k}: целое число от 0 (0 — не проверять)`);
   if (typeof cfg.stand?.command !== 'string') errors.push('stand.command: команда запуска стенда строкой');
   if (!(Number.isInteger(cfg.stand?.port) && cfg.stand.port > 1023 && cfg.stand.port < 65536)) errors.push('stand.port: номер порта от 1024 до 65535');
   if (!(cfg.stand?.ready_seconds > 0)) errors.push('stand.ready_seconds: должно быть больше 0');

@@ -1,0 +1,71 @@
+// 0.25.0 (F66): разросшиеся требования — замер, предупреждение в approval request, строка в контексте, правила записи.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { paths } from '../src/state.js';
+import { requirementsOf, oversizeSpecs, oversizeInChange } from '../src/specs.js';
+import { listChanges } from '../src/approvals.js';
+import { buildContext } from '../src/context.js';
+import { parseConfig } from '../src/config.js';
+import { MCFLY_ROOT } from '../src/prompt.js';
+import { bareProject, addChange, cfg } from './helpers.js';
+
+const req = (name, n) => `### Requirement: ${name}\nБот SHALL ${'понимать форму фразы. '.repeat(n)}\n\n#### Scenario: пример\n- WHEN x\n- THEN y\n`;
+const writeSpec = (dir, area, body) => { const d = path.join(dir, 'openspec', 'specs', area); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'spec.md'), `# ${area}\n\n## Purpose\nx\n\n## Requirements\n${body}`); };
+const small = { ...cfg, specs: { requirement_max: 1000, file_max_kb: 2 } };
+const cli = (args, dir) => spawnSync(process.execPath, [path.join(MCFLY_ROOT, 'bin', 'mcfly'), ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, MCFLY_PROJECT_DIR: '', MCFLY_RUN_ID: '' } });
+
+test('requirementsOf: требование — от заголовка до следующего требования или раздела', () => {
+  const r = requirementsOf(`## ADDED Requirements\n${req('Короткое', 2)}${req('Длинное', 100)}## REMOVED Requirements\n### Requirement: Старое\nx\n`);
+  assert.deepEqual(r.map((x) => x.name), ['Короткое', 'Длинное', 'Старое']);
+  assert.ok(r[1].chars > 2000 && r[0].chars < 200);
+});
+
+test('oversizeSpecs: требования длиннее предела и файлы больше предела, от большего к меньшему; 0 — не проверять', () => {
+  const dir = bareProject();
+  writeSpec(dir, 'measures', req('Прошедший день', 120) + req('Вес', 2));
+  writeSpec(dir, 'tasks', req('Дата', 60));
+  const r = oversizeSpecs(dir, small);
+  assert.deepEqual(r.reqs.map((x) => [x.area, x.name]), [['measures', 'Прошедший день'], ['tasks', 'Дата']]);
+  assert.deepEqual(r.files.map((x) => x.area), ['measures']);
+  assert.deepEqual(oversizeSpecs(dir, { ...cfg, specs: { requirement_max: 0, file_max_kb: 0 } }), { reqs: [], files: [] });
+});
+
+test('approval request: план удлиняет разросшееся требование — предупреждение, план принят; REMOVED не считается', () => {
+  const dir = bareProject();
+  fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), 'project: demo\nspecs:\n  requirement_max: 1000\n  file_max_kb: 2\n');
+  writeSpec(dir, 'measures', req('Прошедший день', 120));
+  const cdir = addChange(dir, 'one-more-form', { proposal: '## Простыми словами\nЕщё одна форма.\n' });
+  fs.mkdirSync(path.join(cdir, 'specs', 'measures'), { recursive: true });
+  fs.writeFileSync(path.join(cdir, 'specs', 'measures', 'spec.md'), `## MODIFIED Requirements\n${req('Прошедший день', 130)}\n## REMOVED Requirements\n${req('Старое длинное', 200)}`);
+  const c = listChanges(paths(dir).openspecChanges).find((x) => x.name === 'one-more-form');
+  assert.deepEqual(oversizeInChange(c, dir, small).reqs.map((x) => x.name), ['Прошедший день']);
+  const r = cli(['approval', 'request', 'one-more-form'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /⚠ Требование «Прошедший день» \(measures\) после плана — \d+ знаков, предел 1000\. Не дописывайте ещё один случай/);
+  assert.match(r.stdout, /⚠ Файл требований measures уже \d+ КБ, предел 2/);
+  assert.doesNotMatch(r.stdout, /Старое длинное/);
+});
+
+test('контекст прогона: «Разросшиеся требования» — пять самых длинных и остаток; без разросшихся строки нет', () => {
+  const dir = bareProject(); const p = paths(dir);
+  assert.doesNotMatch(buildContext(p, small), /Разросшиеся требования/);
+  writeSpec(dir, 'measures', ['А', 'Б', 'В', 'Г', 'Д', 'Е'].map((n, i) => req(n, 60 + i * 10)).join(''));
+  const line = buildContext(p, small).split('\n').find((l) => l.startsWith('Разросшиеся требования'));
+  assert.match(line, /^Разросшиеся требования \(предел 1000 знаков, файл 2 КБ\): measures \/ «Е» — \d+ знаков;/);
+  assert.match(line, /; ещё 1; файлы measures \d+ КБ\. Не дописывай в них новые случаи/);
+});
+
+test('настройки specs: по умолчанию 6000 знаков и 100 КБ; не число — ошибка', () => {
+  assert.deepEqual(parseConfig('project: demo\n').specs, { requirement_max: 6000, file_max_kb: 100 });
+  assert.throws(() => parseConfig('project: demo\nspecs:\n  requirement_max: много\n'), /specs\.requirement_max/);
+});
+
+test('правила: требование — общее правило, перечни — в таблицу тестов; варианты одного правила — один пункт пересмотра', () => {
+  const read = (f) => fs.readFileSync(path.join(MCFLY_ROOT, f), 'utf8');
+  assert.match(read('skills/mcfly-openspec/SKILL.md'), /Требование — короткое общее правило \(0\.25\.0\)[\s\S]*таблице примеров в тестах/);
+  assert.match(read('agents/planner.md'), /Требование из «Разросшиеся требования» контекста не удлиняй/);
+  assert.match(read('skills/mcfly-process/SKILL.md'), /Варианты одного правила \(0\.25\.0\)[\s\S]*«Пересмотреть правило <какое> целиком»/);
+  assert.match(read('agents/analyst.md'), /не новый пункт S, а один пункт «Пересмотреть правило целиком»/);
+});
