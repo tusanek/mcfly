@@ -276,6 +276,21 @@ test('F12: ideas list --status понимает подписи из списка
   assert.match(two, /I2 \[взято\]/); assert.match(two, /I3 \[отклонено\]/); assert.doesNotMatch(two, /I1 /);
 });
 
+test('0.26.3: ideas list --status понимает held (возвращённые владельцу) и list; в списке такой пункт помечен', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
+  add('Автозапуск релизов'); add('Тёмная тема экрана'); add('Отчёт в чат');
+  cli(['ideas', 'set', 'I2', 'taken'], dir); cli(['ideas', 'set', 'I3', 'taken'], dir);
+  assert.equal(cli(['ideas', 'hold', 'I3', '--note', 'проблемы нет'], dir).status, 0);
+  const list = (st) => cli(['ideas', 'list', '--status', st, '--short'], dir);
+  const held = list('held'); assert.equal(held.status, 0, held.stderr);
+  assert.match(held.stdout, /^I3 \[взято, возвращено владельцу\]/m); assert.doesNotMatch(held.stdout, /I1 |I2 /);
+  const mix = list('taken,planned,done,held,new').stdout;
+  assert.match(mix, /^I1 \[в списке\]/m); assert.match(mix, /^I2 \[взято\]/m); assert.match(mix, /^I3 \[взято, возвращено владельцу\]/m);
+  for (const st of ['list', 'listed']) assert.match(list(st).stdout, /^I1 \[в списке\]/m);
+  const bad = list('nope'); assert.equal(bad.status, 1); assert.match(bad.stderr, /held \(возвращено владельцу\)/);
+});
+
 test('F53, F57, F61: ideas list --like ищет по словам запроса — короткий запрос, часть названия, точное название', () => {
   const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
   const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
