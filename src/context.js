@@ -102,8 +102,9 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       if (held.length) L.push(`Возвращены владельцу — не планировать, ждут его кнопки: ${held.map((x) => `${x.id} «${short(x.title)}» — ${short(x.held_note)}`).join('; ')}`);
       L.push(`Спланированы: ${by(['planned']).map((x) => `${x.id} → ${x.change}${x.parts?.length > 1 ? ` (часть ${x.parts.length})` : ''}`).join(', ') || 'нет'}`);
       // 0.18.8: пункт, который делается частями, после части снова взят — следующая часть или закрытие
+      // 0.26.2 (F68): отказ владельца от следующей части — возврат владельцу (hold), а не «сделано» решением команды
       const inParts = taken.filter((x) => x.parts?.length);
-      if (inParts.length) L.push(`Делаются частями: ${inParts.map((x) => `${x.id} — готово ${x.parts.length} (${x.parts.join(', ')})`).join('; ')}. Следующую часть планируй с --part; всё сделано — mcfly ideas done <Iн> --change <последняя часть>`);
+      if (inParts.length) L.push(`Делаются частями: ${inParts.map((x) => `${x.id} — готово ${x.parts.length} (${x.parts.join(', ')})`).join('; ')}. Следующую часть планируй с --part; всё сделано — mcfly ideas done <Iн> --change <последняя часть>; владелец ответом отказался от следующей части или просил подождать — не планируй и не закрывай сам: mcfly ideas hold <Iн> --note "<что ответил владелец>"`);
       L.push(`В списке: ${proposed.length} (ваших ${own}, команды ${proposed.length - own})`);
       L.push(`Не трогать, решение в сессии: ${named(by(['discuss', 'rejected']))}`);
     }

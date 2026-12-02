@@ -252,7 +252,10 @@ export function closeIdea(data, id, note = '', now = new Date()) {
   const idea = findIdea(data, id);
   if (!idea) return { idea: null, error: 'такого предложения нет' };
   if (!['taken', 'planned', 'discuss'].includes(idea.status)) return { idea, error: `закрыть можно взятый, спланированный или отложенный пункт (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
-  Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' }); clearHold(idea);
+  // 0.26.2 (F68): у пункта, сделанного частями, сделанное остаётся: «Закрыть» — пункт сделан последней готовой частью, остальные не нужны
+  if (idea.status === 'taken' && idea.parts?.length) Object.assign(idea, { status: 'done', change: idea.parts.at(-1), decided_at: now.toISOString(), done_note: note || `владелец закрыл после части ${idea.parts.length}: следующие не нужны` });
+  else Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' });
+  clearHold(idea);
   return { idea, error: null };
 }
 /**

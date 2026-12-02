@@ -302,7 +302,7 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
   }
   // 0.24.0 (F56, F11, F60): взятый пункт, который команда вернула без плана, — вопрос с пояснением и кнопками ниже
   for (const x of cfg.ideas?.enabled ? ideaList.filter((i) => i.status === 'taken' && i.held_at) : []) {
-    need.push(`Команда вернула вам пункт <b>${escHtml(x.id)}</b> «${escHtml(truncate(String(x.title || '').replace(/\s+/g, ' '), 120))}»: ${escHtml(truncate(x.held_note || 'без пояснения', 300))} — кнопки ниже: всё равно делать или закрыть без работы`);
+    need.push(`Команда вернула вам пункт <b>${escHtml(x.id)}</b> «${escHtml(truncate(String(x.title || '').replace(/\s+/g, ' '), 120))}»: ${escHtml(truncate(x.held_note || 'без пояснения', 300))}${x.parts?.length ? ` (готово частей: ${x.parts.length}) — кнопки ниже: делать следующую часть или закрыть пункт, оставив сделанное` : ' — кнопки ниже: всё равно делать или закрыть без работы'}`);
   }
   // 0.7.8: предложения, ждущие решения, — из mcfly/ideas.yaml, а не из текста отчётов (текст устаревает, как только владелец решил)
   const proposedIds = cfg.ideas?.enabled ? ideaList.filter((x) => x.status === 'proposed').map((x) => escHtml(x.id)) : [];
@@ -436,7 +436,7 @@ export function summaryKeyboard(p, cfg) {
   // 0.24.0: под возвращённым пунктом — «всё равно делать» (как «берём») и «закрыть без работы»
   const ideaData = cfg.ideas?.enabled ? loadIdeas(p) : { ideas: [] };
   for (const x of ideaData.error ? [] : ideaData.ideas.filter((i) => i.status === 'taken' && i.held_at)) {
-    if (fitsData(`cl:${x.id}`)) rows.push([{ text: `✅ Всё равно делать ${x.id}`, callback_data: `ib:${x.id}` }, { text: `🗑 Закрыть ${x.id} без работы`, callback_data: `cl:${x.id}` }]);
+    if (fitsData(`cl:${x.id}`)) rows.push(x.parts?.length ? [{ text: `✅ Следующая часть ${x.id}`, callback_data: `ib:${x.id}` }, { text: `☑️ Закрыть ${x.id}: хватит сделанного`, callback_data: `cl:${x.id}` }] : [{ text: `✅ Всё равно делать ${x.id}`, callback_data: `ib:${x.id}` }, { text: `🗑 Закрыть ${x.id} без работы`, callback_data: `cl:${x.id}` }]);
   }
   if (!pend.length && !approvedWithWork(changes).length && ideasBrief(p, cfg)?.proposed > 0) rows.push([{ text: '💡 Предложения', callback_data: 'il:1' }]);
   // 0.16.0: в очереди больше одной задачи — кнопка экрана «Очередь», где её можно переставить («⬆ Вперёд»)

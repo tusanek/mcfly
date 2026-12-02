@@ -219,10 +219,11 @@ export function applyMessages(p, messages, { now = new Date(), by = 'human', onR
         const ids = c ? (c.mcfly.ideas || (c.mcfly.idea ? [c.mcfly.idea] : [])) : [it.id];
         if (c) closeChange(c, by, '', now);
         const closed = [];
-        if (!idata.error) for (const id of ids) { const r = closeIdea(idata, id, c ? `закрыто без работы вместе с планом ${c.name}` : '', now); if (!r.error) { closed.push(r.idea.id); ideasDirty = true; } }
+        const enough = []; // 0.26.2 (F68): пункт, сделанный частями, закрывается сделанным — следующие части не нужны
+        if (!idata.error) for (const id of ids) { const r = closeIdea(idata, id, c ? `закрыто без работы вместе с планом ${c.name}` : '', now); if (!r.error) { (r.idea.status === 'done' ? enough : closed).push(r.idea.id); ideasDirty = true; } }
         const what = [c ? c.name : '', ...closed].filter(Boolean).join(', ');
-        appendText(p.answers, `\n## ${stamp} — закрыто без работы ${what}\n`);
-        acks.push(`🗑 ${what}: закрыто без работы${c ? ' — команда уберёт план в ближайшем прогоне' : ''}`);
+        if (what) { appendText(p.answers, `\n## ${stamp} — закрыто без работы ${what}\n`); acks.push(`🗑 ${what}: закрыто без работы${c ? ' — команда уберёт план в ближайшем прогоне' : ''}`); }
+        if (enough.length) { appendText(p.answers, `\n## ${stamp} — закрыто сделанным ${enough.join(', ')}: следующие части не нужны\n`); acks.push(`☑️ ${enough.join(', ')}: закрыто — сделанные части остаются, следующие не нужны`); }
         break;
       }
       case 'revert': {
