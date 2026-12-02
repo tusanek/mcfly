@@ -88,3 +88,20 @@ test('F54: одно правило «Снаружи ничего не меняе
   assert.match(rev, /уже существующий ответ в новом случае, названном в «Простыми словами», — не блокер/);
   assert.doesNotMatch(rev, /плашка вместо экрана ошибки/);
 });
+
+test('F68: пункт, сделанный частями, — отказ владельца от следующей части возвращает пункт владельцу; «Закрыть» оставляет сделанное', () => {
+  const { dir, p } = withTaken(); const d = loadIdeas(p);
+  Object.assign(d.ideas[0], { parts: ['frame-1'], change: 'frame-1' }); saveIdeas(p, d);
+  assert.match(buildContext(p, cfg), /Делаются частями: I1 — готово 1 \(frame-1\)\.[^\n]*владелец ответом отказался от следующей части или просил подождать — не планируй и не закрывай сам: mcfly ideas hold <Iн>/);
+  assert.equal(cli(['ideas', 'hold', 'I1', '--note', 'владелец: вторую часть не планировать, пока не решит'], dir, { MCFLY_RUN_ID: 'r' }).status, 0);
+  const ctx = buildContext(p, cfg);
+  assert.doesNotMatch(ctx, /Делаются частями: I1/); assert.match(ctx, /Возвращены владельцу — не планировать, ждут его кнопки: I1 /);
+  assert.ok(summaryData(p, cfg).need.some((x) => /Команда вернула вам пункт <b>I1<\/b>.*вторую часть не планировать.*\(готово частей: 1\) — кнопки ниже: делать следующую часть или закрыть пункт, оставив сделанное/.test(x)));
+  assert.deepEqual(summaryKeyboard(p, cfg).find((r) => r[0].callback_data === 'ib:I1'), [{ text: '✅ Следующая часть I1', callback_data: 'ib:I1' }, { text: '☑️ Закрыть I1: хватит сделанного', callback_data: 'cl:I1' }]);
+  const acks = applyMessages(p, [{ text: callbackText('cl:I1') }], { cfg });
+  assert.match(acks.join('\n'), /☑️ I1: закрыто — сделанные части остаются, следующие не нужны/); assert.doesNotMatch(acks.join('\n'), /без работы/);
+  const it = loadIdeas(p).ideas[0];
+  assert.equal(it.status, 'done'); assert.equal(it.change, 'frame-1'); assert.equal(it.held_at, undefined);
+  assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'skills/mcfly-process/SKILL.md'), 'utf8'), /владелец ответом отказался от следующей части или просил подождать \(0\.26\.2\)[\s\S]*не повод закрыть пункт сделанным/);
+  assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'agents/planner.md'), 'utf8'), /Перед следующей частью проверь ответы владельца[\s\S]*mcfly ideas hold <Iн>/);
+});
