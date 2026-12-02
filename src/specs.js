@@ -55,10 +55,36 @@ export function oversizeInChange(change, projectDir, cfg) {
   return { reqs, files };
 }
 
+/** Требования spec.md с текстом: [{ name, text }] — текст без строки заголовка. */
+const blocksOf = (text) => {
+  const out = []; let cur = null;
+  for (const line of String(text || '').split('\n')) {
+    const m = /^###\s+Requirement:\s*(.+?)\s*$/.exec(line);
+    if (m) { cur = { name: m[1], text: '' }; out.push(cur); continue; }
+    if (/^##\s/.test(line)) { cur = null; continue; }
+    if (cur) cur.text += `${line}\n`;
+  }
+  return out;
+};
+
+/** Переименования из «## RENAMED Requirements» дельты: Map старое имя → новое (строки `- FROM: ### Requirement: …` / `- TO: …`). */
+const renamesOf = (section) => {
+  const out = new Map(); let from = null;
+  for (const line of String(section || '').split('\n')) {
+    const m = /^\s*-\s*(FROM|TO):\s*`?\s*###\s+Requirement:\s*(.+?)\s*`?\s*$/i.exec(line);
+    if (!m) continue;
+    if (m[1].toUpperCase() === 'FROM') from = m[2]; else if (from) { out.set(from, m[2]); from = null; }
+  }
+  return out;
+};
+
 /**
  * 0.26.0 (F66): план «сжать требование» — `approval request <имя> --condense "<область>/<требование>"`. Проверяет, что дельта
  * изменения убирает это требование (REMOVED) и добавляет вместо него более короткое (ADDED). Возвращает
  * { error } или { area, name, before, after, warnings: [] }; before/after — знаки до и после.
+ * 0.26.1 (F67): под тем же именем убрать и добавить нельзя (OpenSpec: «в ADDED и REMOVED сразу»), а новое имя рвёт ссылки
+ * других требований. Поэтому принимается и прежнее имя: RENAMED старое → временное, REMOVED временное, ADDED под старым именем.
+ * Если план всё же меняет имя, а на старое ссылаются другие требования, — предупреждение.
  */
 export function condenseCheck(change, projectDir, cfg, target) {
   const t = String(target || ''); const i = t.indexOf('/');
@@ -69,7 +95,9 @@ export function condenseCheck(change, projectDir, cfg, target) {
   if (!old) return { error: `в области ${area} нет требования «${name}»` };
   let delta = ''; try { delta = fs.readFileSync(path.join(change.dir, 'specs', area, 'spec.md'), 'utf8'); } catch { return { error: `в изменении нет дельты specs/${area}/spec.md` }; }
   const section = (h) => (new RegExp(`^##\\s+${h} Requirements\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'im').exec(delta) || [])[1] || '';
-  if (!requirementsOf(`## x\n${section('REMOVED')}`).some((r) => r.name === name)) return { error: `дельта не убирает «${name}»: старое требование — в «## REMOVED Requirements» (с **Reason** и **Migration**), короткое — под новым именем в «## ADDED Requirements»` };
+  const temp = renamesOf(section('RENAMED')).get(name); // старое переименовано во временное имя, чтобы прежнее занять коротким
+  const removed = requirementsOf(`## x\n${section('REMOVED')}`);
+  if (!removed.some((r) => r.name === name || (temp && r.name === temp))) return { error: `дельта не убирает «${name}»: прежнее имя сохраняется так — в «## RENAMED Requirements» старое переименовать во временное, временное — в «## REMOVED Requirements» (с **Reason** и **Migration**), короткое — под прежним именем в «## ADDED Requirements» (скилл mcfly-openspec, «Сжатие требования»)` };
   const added = requirementsOf(`## x\n${section('ADDED')}`);
   if (!added.length) return { error: 'в дельте нет «## ADDED Requirements» с коротким требованием вместо старого' };
   const after = added.reduce((s, r) => s + r.chars, 0);
@@ -77,5 +105,12 @@ export function condenseCheck(change, projectDir, cfg, target) {
   const max = Number(cfg.specs?.requirement_max) || 0;
   const warnings = max ? added.filter((r) => r.chars > max).map((r) => `«${r.name}» — ${r.chars} знаков, длиннее предела ${max}`) : [];
   if (section('MODIFIED').trim()) warnings.push('дельта ещё и меняет другие требования (MODIFIED) — сжатие лучше делать отдельно от правок поведения');
+  if (!added.some((r) => r.name === name)) {
+    const refs = [];
+    for (const { area: a, file } of specFiles(path.join(projectDir, 'openspec', 'specs'))) {
+      for (const b of blocksOf(fs.readFileSync(file, 'utf8'))) if (!(a === area && b.name === name) && b.text.includes(name)) refs.push(a === area ? `«${b.name}»` : `«${b.name}» (${a})`);
+    }
+    if (refs.length) warnings.push(`на старое имя «${name}» ссылаются другие требования: ${refs.slice(0, 5).join(', ')}${refs.length > 5 ? ` и ещё ${refs.length - 5}` : ''}. Оставьте прежнее имя: в «## RENAMED Requirements» старое — во временное, временное — в REMOVED, короткое — в ADDED под прежним именем; ссылки тогда не правятся`);
+  }
   return { area, name, before: old.chars, after, warnings };
 }

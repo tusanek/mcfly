@@ -1,7 +1,7 @@
 // 0.25.0 (F66): разросшиеся требования — замер, предупреждение в approval request, строка в контексте, правила записи.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs'; import path from 'node:path';
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { paths } from '../src/state.js';
 import { requirementsOf, oversizeSpecs, oversizeInChange } from '../src/specs.js';
@@ -99,6 +99,40 @@ test('condenseCheck: старое убрано (REMOVED), новое короч�
   assert.match(condenseCheck(condenseChange(dir, 'y', GOOD), dir, small, 'без-области').error, /--condense "<область>\/<имя требования>"/);
 });
 
+// 0.26.1 (F67): прежнее имя сохраняется — RENAMED во временное, REMOVED временное, ADDED под прежним; смена имени при ссылках — предупреждение
+const KEEP = `## RENAMED Requirements\n- FROM: \`### Requirement: Прошедший день\`\n- TO: \`### Requirement: Прошедший день (до сжатия)\`\n\n## REMOVED Requirements\n### Requirement: Прошедший день (до сжатия)\n**Reason**: разрослось\n**Migration**: правило — «Прошедший день», таблица в тестах\n\n## ADDED Requirements\n${req('Прошедший день', 3)}`;
+
+test('condenseCheck: прежнее имя через RENAMED принимается; новое имя при ссылках на старое — предупреждение', () => {
+  const dir = condenseProject();
+  writeSpec(dir, 'measures', req('Прошедший день', 120) + '### Requirement: Вес\nДень — как в требовании «Прошедший день».\n\n#### Scenario: s\n- **WHEN** a\n- **THEN** b\n\n');
+  writeSpec(dir, 'today', '### Requirement: Экран\nДень замера — по «Прошедший день» (measures).\n\n#### Scenario: s\n- **WHEN** a\n- **THEN** b\n\n');
+  const keep = condenseCheck(condenseChange(dir, 'keep', KEEP), dir, small, 'measures/Прошедший день');
+  assert.equal(keep.error, undefined); assert.deepEqual(keep.warnings, []); assert.ok(keep.after < keep.before);
+  const renamed = condenseCheck(condenseChange(dir, 'renamed', GOOD), dir, small, 'measures/Прошедший день');
+  assert.equal(renamed.error, undefined);
+  assert.ok(renamed.warnings.some((w) => /на старое имя «Прошедший день» ссылаются другие требования: «Вес», «Экран» \(today\)\. Оставьте прежнее имя/.test(w)), renamed.warnings.join('\n'));
+  // переименование не того требования — не засчитывается
+  const other = KEEP.replace('FROM: `### Requirement: Прошедший день`', 'FROM: `### Requirement: Вес`');
+  assert.match(condenseCheck(condenseChange(dir, 'other', other), dir, small, 'measures/Прошедший день').error, /дельта не убирает «Прошедший день»: прежнее имя сохраняется так/);
+});
+
+test('сжатие с прежним именем: openspec validate и archive принимают дельту', { skip: spawnSync('openspec', ['--version']).status !== 0 && 'нет openspec' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-os-'));
+  const w = (f, t) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); };
+  const sc = (n) => `#### Scenario: ${n}\n- **WHEN** x\n- **THEN** y\n\n`;
+  w('openspec/specs/measures/spec.md', `# measures Specification\n\n## Purpose\nArea for checking the condense delta shape.\n\n## Requirements\n### Requirement: Прошедший день\nThe system SHALL do the long thing.\n\n${sc('one')}${sc('two')}### Requirement: Вес\nThe system SHALL follow «Прошедший день».\n\n${sc('w')}`);
+  w('openspec/changes/c/proposal.md', '## Why\nShrink the long rule into a short general rule for readability.\n\n## What Changes\n- Long rule shortened\n');
+  w('openspec/changes/c/tasks.md', '- [x] 1.1 done\n');
+  w('openspec/changes/c/specs/measures/spec.md', KEEP.replace(req('Прошедший день', 3), `### Requirement: Прошедший день\nThe system SHALL do the short thing.\n\n${sc('general')}`));
+  const v = spawnSync('openspec', ['validate', 'c', '--strict'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(v.status, 0, v.stdout + v.stderr);
+  const a = spawnSync('openspec', ['archive', 'c', '-y'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(a.status, 0, a.stdout + a.stderr);
+  const spec = fs.readFileSync(path.join(dir, 'openspec/specs/measures/spec.md'), 'utf8');
+  assert.match(spec, /### Requirement: Прошедший день\nThe system SHALL do the short thing/);
+  assert.doesNotMatch(spec, /до сжатия|Scenario: one/);
+});
+
 test('approval request --condense: запрос владельцу с «было/станет», без одобрения молчанием; карточка в сводке', () => {
   const dir = condenseProject(); const p = paths(dir); condenseChange(dir, 'condense-day', GOOD);
   const r = cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день'], dir);
@@ -126,6 +160,7 @@ test('контекст: предлагает сжать самое длинно�
 test('правила сжатия: скилл, планировщик, тестировщик, ревьюер', () => {
   const read = (f) => fs.readFileSync(path.join(MCFLY_ROOT, f), 'utf8');
   assert.match(read('skills/mcfly-openspec/SKILL.md'), /## Сжатие требования \(0\.26\.0\)[\s\S]*Ни один случай не теряется[\s\S]*--condense/);
+  assert.match(read('skills/mcfly-openspec/SKILL.md'), /сохраняет прежнее имя требования \(0\.26\.1\)[\s\S]*## RENAMED Requirements[\s\S]*\(до сжатия\)[\s\S]*Ссылки других требований не правь/);
   assert.match(read('agents/planner.md'), /Сжатие требования, если его предлагает контекст/);
   assert.match(read('agents/tester.md'), /Сжатие требования \(в `\.openspec\.yaml` есть `condense`/);
   assert.match(read('agents/reviewer.md'), /4a\. Сжатие требования/);
