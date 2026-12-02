@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, holdIdea, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -211,15 +211,17 @@ export async function main(argv) {
         // F51: несколько состояний, краткий вид и похожие по названию — полный список в сотни пунктов не помещается в вывод
         // 0.23.15 (F12): и подписи из вывода списка («в списке», «взято»), и new — новые предложения
         const words = values.status ? String(values.status).split(',').map((x) => x.trim()).filter(Boolean) : [];
-        const unknown = words.filter((x) => !ideaStatusOf(x));
+        const unknown = words.filter((x) => !ideaStatusOf(x) && !isHeldWord(x));
         if (unknown.length) { console.error(`Неизвестное состояние: ${unknown.join(', ')}. Допустимо: ${ideaStatusHint()}; можно подписью из списка или new (новые)`); return 1; }
-        const statuses = words.map(ideaStatusOf);
-        const byStatus = data.ideas.filter((i) => !statuses.length || statuses.includes(i.status));
+        // 0.26.3: held — возвращённые владельцу (взятые с held_at); «взято» без held их тоже показывает
+        const held = words.some(isHeldWord); const statuses = words.filter((x) => !isHeldWord(x)).map(ideaStatusOf);
+        const byStatus = data.ideas.filter((i) => !words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at));
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
         const shown = values.like ? ideasLike(byStatus, values.like) : byStatus;
         for (const x of shown) {
-          if (values.short) { log(`${x.id} [${IDEA_STATUS_RU[x.status] || x.status}] ${x.title}`); continue; }
-          log(`${x.id} [${IDEA_STATUS_RU[x.status] || x.status}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
+          const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
+          if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
+          log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
         return 0;
       }

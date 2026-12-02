@@ -18,12 +18,14 @@ export function ideaStatusOf(word) {
   const w = String(word || '').trim().toLowerCase().replace(/ё/g, 'е');
   if (!w) return null;
   if (IDEA_STATUS_RU[w]) return w;
-  if (w === 'new') return 'proposed';
+  if (w === 'new' || w === 'list' || w === 'listed') return 'proposed'; // 0.26.3: «list» — по подписи «в списке»
   const ru = Object.entries(IDEA_STATUS_RU).map(([k, v]) => [k, v.replace(/ё/g, 'е')]);
   return (ru.find(([, v]) => v === w) || (w.length >= 4 ? ru.find(([, v]) => v.startsWith(w)) : null))?.[0] || null;
 }
 /** Допустимые значения --status для ошибки: «proposed (в списке), taken (взято), …». */
-export const ideaStatusHint = () => Object.entries(IDEA_STATUS_RU).map(([k, v]) => `${k} (${v})`).join(', ');
+export const ideaStatusHint = () => `${Object.entries(IDEA_STATUS_RU).map(([k, v]) => `${k} (${v})`).join(', ')}, held (возвращено владельцу)`;
+/** 0.26.3: «held» в --status — взятые пункты, которые команда вернула владельцу (held_at); отдельного состояния у них нет. */
+export const isHeldWord = (word) => ['held', 'возвращено', 'возвращен', 'возвращено владельцу'].includes(String(word || '').trim().toLowerCase().replace(/ё/g, 'е'));
 /** Кто какие переходы делает: бот — взять или отложить на обсуждение; команда — спланировать и закрыть; сессия — вернуть, взять, отказать. */
 const ALLOWED = {
   bot: { proposed: ['taken', 'discuss'], taken: ['discuss'], planned: ['discuss'] },
