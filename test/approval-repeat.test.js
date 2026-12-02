@@ -54,7 +54,8 @@ test('F7: план по взятому пункту «Снаружи ничег�
   fs.mkdirSync(path.join(withSpec, 'specs', 'area'), { recursive: true }); fs.writeFileSync(path.join(withSpec, 'specs', 'area', 'spec.md'), '## MODIFIED Requirements\n');
   addChange(dir, 'silent', { proposal: NO_SECTION });
   const r = cli(['approval', 'request', 'tests-only', '--idea', 'I1'], dir);
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /skip_specs: true/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /skip_specs: true; требований не меняйте, поведение — только то, что названо в «Простыми словами»\./);
+  assert.doesNotMatch(r.stdout, /поведение не меняйте/, '0.26.4: «тихий» план может давать существующий ответ в новом случае (F54)');
   assert.equal(meta(dir, 'tests-only').skip_specs, true); assert.equal(meta(dir, 'tests-only').mcfly.approval, 'pending', 'одобряет по-прежнему владелец');
   assert.equal(cli(['approval', 'request', 'with-spec', '--idea', 'I2'], dir).status, 0);
   assert.equal(meta(dir, 'with-spec').skip_specs, undefined);
