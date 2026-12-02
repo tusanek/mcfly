@@ -378,7 +378,8 @@ export async function main(argv) {
         // 0.16.0, быстрый путь: небольшой взятый пункт без видимых изменений одобряется сразу — по признакам плана, а не по слову команды
         const block = items.length ? fastTrackBlock(c, items, cfg, category) : 'план не по взятому пункту';
         const noSpecs = items.length ? markNoSpecs(c) : false; // 0.19.2: план по пункту «снаружи ничего не меняется» без дельт
-        const noSpecsNote = noSpecs ? ' Дельт спецификаций нет — mcfly поставил skip_specs: true; поведение не меняйте.' : '';
+        // 0.26.4: «тихий» план по пункту может давать уже существующий ответ в новом случае (F54) — не «поведение не меняйте»
+        const noSpecsNote = noSpecs ? ' Дельт спецификаций нет — mcfly поставил skip_specs: true; требований не меняйте, поведение — только то, что названо в «Простыми словами».' : '';
         if (!block) {
           approveFast(c, `быстрый путь: ${ideas.join(', ')} — ${[...new Set(items.map((it) => it.size))].join('/')}, ${items.every((it) => it.revert_of) ? 'возврат по кнопке владельца' : fastKind(c) === 'edit' ? 'правка существующего' : 'снаружи ничего не меняется'}`, now);
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_fast', value: 1, change: c.name });
