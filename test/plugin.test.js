@@ -121,3 +121,10 @@ test('0.17.1: команды по одной на вызов — составн�
   assert.match(read('skills', 'mcfly-process', 'SKILL.md'), /Команды пиши по одной на вызов, особенно git/);
   for (const r of ['developer', 'tester', 'reviewer']) assert.match(read('agents', `${r}.md`), /по одной на вызов|отдельным вызовом/, r);
 });
+
+test('0.26.7 (F69): пункт 5 ревьюера (skip_specs) знает исключение пункта 4 — существующий ответ в новом случае из «Простыми словами»', () => {
+  const read = (...p) => fs.readFileSync(path.join(MCFLY_ROOT, ...p), 'utf8');
+  const p5 = read('agents', 'reviewer.md').split('\n').find((l) => l.startsWith('5. Без дельт спецификаций'));
+  assert.match(p5, /Исключение то же, что в пункте 4/); assert.match(p5, /случай, которого нет в «Простыми словами», — по-прежнему блокер/);
+  assert.match(read('skills', 'mcfly-openspec', 'SKILL.md'), /Одно исключение \(0\.24\.1, 0\.26\.7\)/);
+});
