@@ -97,6 +97,14 @@ test('0.26.11: тестировщик не прячет найденный де�
   assert.match(text, /«Принято с замечанием» при таком дефекте не бывает/);
 });
 
+test('0.26.12: разработчик и тестировщик пишут файлы инструментами, а не оболочкой', () => {
+  for (const r of ['developer', 'tester']) {
+    const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', `${r}.md`), 'utf8');
+    assert.match(text, /создавай и дописывай Write, правь Edit — не оболочкой/, r);
+    assert.match(text, /без цепочек `cd … && …`/, r);
+  }
+});
+
 test('каждый агент знает правило машины владельца: поиск без «/» и «~», docker только по задаче', () => {
   const rule = /Машина владельца/;
   for (const f of fs.readdirSync(path.join(MCFLY_ROOT, 'agents'))) {
