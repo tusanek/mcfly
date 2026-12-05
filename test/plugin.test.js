@@ -91,6 +91,12 @@ test('0.26.10: репортёр не пишет возвраты с ревью �
   assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'tester.md'), 'utf8'), /metric add --key tests_failed/);
 });
 
+test('0.26.11: тестировщик не прячет найденный дефект изменения за xfail', () => {
+  const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'tester.md'), 'utf8');
+  assert.match(text, /Дефект, который нашёл твой тест в поведении этого изменения, тоже не помечай skip или xfail/);
+  assert.match(text, /«Принято с замечанием» при таком дефекте не бывает/);
+});
+
 test('каждый агент знает правило машины владельца: поиск без «/» и «~», docker только по задаче', () => {
   const rule = /Машина владельца/;
   for (const f of fs.readdirSync(path.join(MCFLY_ROOT, 'agents'))) {
