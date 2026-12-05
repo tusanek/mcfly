@@ -319,6 +319,24 @@ test('0.26.5 (F13, F70): ideas list --like длинным запросом по�
   assert.match(many, /…и ещё 6 с меньшим числом общих слов — уточните запрос/);
 });
 
+test('0.26.13: ideas list --like не добивает вывод пунктами с одним общим словом, если близких пять и больше', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
+  for (let i = 0; i < 4; i++) add(`Окно номер ${i + 1}: случайное слово перенос`);
+  add('Перенос дела на завтра с часом'); add('Перенос дела на пятницу без часа'); add('Перенос дела на вечер');
+  const like = (q) => cli(['ideas', 'list', '--like', q, '--short'], dir).stdout;
+  const ids = (out) => out.split('\n').filter((l) => /^I\d+ /.test(l)).map((l) => l.split(' ')[0]);
+  // близких (два общих слова и больше) только три — одиночные показываются, как в 0.26.5
+  assert.deepEqual(ids(like('перенос дела')).slice(0, 3).sort(), ['I5', 'I6', 'I7']);
+  assert.equal(ids(like('перенос дела')).length, 7);
+  add('Перенос дела на утро'); add('Перенос дела на выходные');
+  const out = like('перенос дела');
+  assert.deepEqual(ids(out).sort(), ['I5', 'I6', 'I7', 'I8', 'I9'], 'пять близких — пункты с одним общим словом не показаны');
+  assert.match(out, /…и ещё 4 с меньшим числом общих слов — уточните запрос/);
+  assert.deepEqual(ids(like('окно')).length, 4, 'однословный запрос — все совпадения');
+  assert.deepEqual(ids(like('I3')), ['I3'], 'поиск по номеру не меняется');
+});
+
 test('0.26.6 (F72): ideas show Iн — все поля пункта; --like по номеру; неизвестный номер — отказ', () => {
   const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
   cli(['ideas', 'add', '--title', 'Тёмная тема экрана', '--benefit', 'глаза не устают', '--how', 'переключатель в настройках', '--source', 'owner-backlog', '--size', 'S'], dir);

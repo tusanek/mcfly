@@ -94,7 +94,22 @@ export function titleMatch(query, title) {
 export const LIKE_SHOW = 20;
 /** Пункты, подходящие под запрос --like: больше общих слов — раньше, при равенстве — порядок списка. */
 // 0.26.6 (F72): запрос — номер пункта («I489», «i489»), тогда сам этот пункт
-export const ideasLike = (ideas, query) => /^\s*I\d+\s*$/i.test(query) ? ideas.filter((x) => String(x.id).toUpperCase() === String(query).trim().toUpperCase()) : ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([x]) => x);
+export const ideasLike = (ideas, query) => likeScored(ideas, query).map(([x]) => x);
+/** То же с числом общих слов: [[пункт, n], …]; поиск по номеру — n = Infinity. */
+export const likeScored = (ideas, query) => /^\s*I\d+\s*$/i.test(query) ? ideas.filter((x) => String(x.id).toUpperCase() === String(query).trim().toUpperCase()).map((x) => [x, Infinity]) : ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+/** Сколько пунктов с двумя и более общими словами достаточно, чтобы не показывать пункты с одним общим словом (0.26.13). */
+export const LIKE_STRONG = 5;
+/**
+ * 0.26.13: что показать по --like. Длинный запрос находит по одному общему слову десятки пунктов, и хвост до LIKE_SHOW добивали
+ * одни и те же старые пункты с одним случайным общим словом. Если близких (два общих слова и больше) не меньше LIKE_STRONG,
+ * пункты с одним общим словом не показываются; иначе — как в 0.26.5. Возвращает { shown, hidden }.
+ */
+export function likeShown(scored) {
+  const strong = scored.filter(([, n]) => n >= 2);
+  const pool = strong.length >= LIKE_STRONG ? strong : scored;
+  const shown = pool.slice(0, LIKE_SHOW).map(([x]) => x);
+  return { shown, hidden: scored.length - shown.length };
+}
 const SHOW_LABELS = { benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
 /** 0.26.6 (F72): все поля одного пункта для `ideas show` — роли читали ideas.yaml руками. Пустые поля не выводятся. */
 export function formatIdea(x) {
