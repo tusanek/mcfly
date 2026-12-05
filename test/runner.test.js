@@ -203,6 +203,15 @@ test('writeFallbackSummary пишет авто-сводку, если репор
   assert.equal(writeFallbackSummary({ projectDir: dir, runDir, id: 'r2', started, resultText: '' }), false, 'существующий отчёт не перезаписывается');
 });
 
+test('result.json: субагенты — сумма по попыткам, пустой повтор после обрыва сети не обнуляет счёт (0.26.9)', async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const worked = { lines: [resultEvent({ is_error: true, result: 'API Error: getaddrinfo ENOTFOUND api.anthropic.com', subagent_stats: { spawned: 13, started_in_background: 4, failed: 1, killed: { system: 2 } } })], exitCode: 1 };
+  const empty = { lines: [resultEvent({ subagent_stats: { spawned: 0, started_in_background: 0, failed: 0, killed: {} } })] };
+  fakeClaudeSeq(dir, [worked, empty]);
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async () => {} });
+  assert.deepEqual(readRecord(p, r.id).subagents, { spawned: 13, background: 4, failed: 1, killed: 2 });
+});
+
 const noAccess = { lines: [resultEvent({ is_error: true, result: 'Failed to authenticate. API Error: 403 Request not allowed', api_error_status: 403 })], exitCode: 1 };
 test('нет доступа к API: прогон повторяется через паузу и продолжает, когда доступ появился', async () => {
   const dir = bareProject(); const p = paths(dir);
