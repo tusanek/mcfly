@@ -421,7 +421,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const retryMs = cfg.run.network_retry_minutes * 60_000;
     // 0.17.4: повтор доживает до прежнего срока — с остатком меньше min_retry_minutes он успеет только прочитать контекст
     const minRetryMs = cfg.run.min_retry_minutes * 60_000;
-    let result, parsed, attempts = 0, costUsd = null, turns = null, shortRetry = '';
+    let result, parsed, attempts = 0, costUsd = null, turns = null, subagents = null, shortRetry = '';
     const vpnNotes = [];
     const checkVpn = async () => {
       const v = await ensureVpn(cfg.run.vpn_service, { scutil: runCfg.run.scutil_bin, sleep });
@@ -442,6 +442,8 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
       // Стоимость и ходы — сумма по попыткам: прерванная попытка тоже тратила квоту.
       if (parsed.costUsd != null) costUsd = Math.round(((costUsd || 0) + parsed.costUsd) * 1e6) / 1e6;
       if (parsed.turns != null) turns = (turns || 0) + parsed.turns;
+      // 0.26.9: роли — сумма по попыткам, как ходы: пустой повтор после обрыва сети не затирает счёт прошлых попыток
+      if (parsed.subagents) subagents = subagents ? Object.fromEntries(Object.keys(parsed.subagents).map((k) => [k, (subagents[k] || 0) + parsed.subagents[k]])) : { ...parsed.subagents };
       if (parsed.status !== 'network' || attempts > cfg.run.network_retries) break;
       const left = runDeadline - (Date.now() + retryMs);
       if (left <= 0 || left < minRetryMs) {
@@ -465,7 +467,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const unfinished = unfinishedWork(projectDir);
     const record = {
       id, mode, slot, started_at: started.toISOString(), ended_at: new Date().toISOString(), status: parsed.status, attempts, duration_ms: Date.now() - started.getTime(), exit_code: result.exitCode,
-      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, subagents: parsed.subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
+      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
       note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
         dirty ? `незакоммиченных файлов: ${dirty}` : '', unfinished.length ? `незакоммиченная работа в worktree: ${unfinished.map(describeWorktree).join(', ')}` : ''].filter(Boolean).join('; '),
     };

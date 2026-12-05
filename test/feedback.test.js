@@ -145,6 +145,29 @@ test('0.5.8: «запусти» без работы, когда изменени
   await pullAnswers({ projectDir: dir, cfg: tgCfg, p, telegram: tg2, log: () => {}, startRun: (d) => started.push(d) });
   assert.deepEqual(started, [dir]); assert.match(tg2.sent[0].text, /▶️ Запускаю/);
 });
+test('0.26.14: «запусти» при почти исчерпанном лимите подписки по последнему замеру — предупреждение; «всё равно» запускает', async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const now = new Date(2026, 11, 2, 19, 10);
+  const rec = (usage, endedMin = 6) => fs.appendFileSync(p.metrics, JSON.stringify({ type: 'run', id: 'r', status: 'ok', started_at: new Date(now - 90 * 60_000).toISOString(), ended_at: new Date(now - endedMin * 60_000).toISOString(), usage }) + '\n');
+  rec({ five_hour: 0.86, seven_day: 0.1, five_hour_resets_at: new Date(2026, 11, 3, 0, 30).toISOString() });
+  const started = []; let uid = 0;
+  const ask = async (text) => { const tg = fakeTg([msg(++uid, text)]); await pullAnswers({ projectDir: dir, cfg: tgCfg, p, telegram: tg, log: () => {}, now, startRun: (d) => started.push(d) }); return tg.sent[0].text; };
+  const warn = await ask('запусти');
+  assert.match(warn, /⏸ Прогон не запущен: лимит подписки почти исчерпан — на ближайшие 5 часов занято 86 %, обнулится около 00:30/);
+  assert.match(warn, /«запусти всё равно»/);
+  assert.deepEqual(started, []);
+  assert.match(await ask('запусти всё равно'), /▶️ Запускаю/); assert.deepEqual(started, [dir]);
+  // окно уже обнулилось — запуск без предупреждения
+  rec({ five_hour: 0.86, seven_day: 0.1, five_hour_resets_at: new Date(2026, 11, 2, 19, 0).toISOString() });
+  assert.match(await ask('запусти'), /▶️ Запускаю/);
+  // старый замер без времени обнуления: окно — 5 часов от замера
+  rec({ five_hour: 0.9, seven_day: 0.1 }, 6 * 60);
+  assert.match(await ask('запусти'), /▶️ Запускаю/);
+  // неделя от 90 %
+  rec({ five_hour: 0.1, seven_day: 0.93 });
+  assert.match(await ask('запусти'), /на неделю занято 93 %/);
+  assert.equal(started.length, 3);
+});
 test('0.5.8: «запусти» без одобренных и без ждущих изменений — прогон стартует (планировщик может предложить новое)', async () => {
   const dir = bareProject(); const p = paths(dir);
   const tg = fakeTg([msg(1, 'запусти')]); const started = [];

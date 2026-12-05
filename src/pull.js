@@ -12,7 +12,7 @@ import { ensureDir, readJson, pad2 } from './util.js';
 import { listChanges, approvedWithWork, pendingApprovals } from './approvals.js';
 import { summaryKeyboard, summaryRetryDue } from './summary.js';
 import { enqueueNotice, flushNotices } from './notices.js';
-import { autoApproveAndStart } from './chain.js';
+import { autoApproveAndStart, runQuotaWarning } from './chain.js';
 import { ACTION_TYPES, handleActionMessage, spawnAction, ownerId } from './actions.js';
 import { ideasBrief } from './ideas.js';
 import { MAX_RUN_CHANGES } from './config.js';
@@ -125,6 +125,9 @@ export async function pullAnswers({ projectDir, cfg, p, log = console.log, teleg
         wantKeyboard = true;
         return `⏸ Прогон не запущен: работы нет, ждёт одобрения ${pend.map((c) => c.name).join(', ')}. Одобрите кнопкой ниже — запустить можно сразу; «запусти всё равно» — запуск без одобрения.`;
       }
+      // 0.26.14: лимит подписки почти исчерпан по последнему замеру — сначала предупредить; «запусти всё равно» — запустить
+      const quota = FORCE_RE.test(text) ? null : runQuotaWarning(p, now);
+      if (quota) return quota;
       // 0.16.0: число не названо, а в настройках есть варианты — спросить кнопками; выбор запоминается и помечается в следующий раз
       if (!count && cfg.limits.run_choices.length) { choiceRow = runChoiceRow(cfg, lastChoice, { force: FORCE_RE.test(text) }); return 'Сколько изменений взять за этот прогон?'; }
       const n = count ? Math.min(count, MAX_RUN_CHANGES) : null;

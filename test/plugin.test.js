@@ -83,6 +83,28 @@ test('0.7.2: репортёр не переносит прежние хвост�
   assert.match(text, /«прежние хвосты»/);
 });
 
+test('0.26.10: репортёр не пишет возвраты с ревью и падения тестов — их пишут ревьюер и тестировщик', () => {
+  const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'reporter.md'), 'utf8');
+  assert.match(text, /`review_rejections` и `tests_failed` не записывай никогда/);
+  assert.doesNotMatch(text, /если их ещё не записали/);
+  assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'reviewer.md'), 'utf8'), /metric add --key review_rejections/);
+  assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'tester.md'), 'utf8'), /metric add --key tests_failed/);
+});
+
+test('0.26.11: тестировщик не прячет найденный дефект изменения за xfail', () => {
+  const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', 'tester.md'), 'utf8');
+  assert.match(text, /Дефект, который нашёл твой тест в поведении этого изменения, тоже не помечай skip или xfail/);
+  assert.match(text, /«Принято с замечанием» при таком дефекте не бывает/);
+});
+
+test('0.26.12: разработчик и тестировщик пишут файлы инструментами, а не оболочкой', () => {
+  for (const r of ['developer', 'tester']) {
+    const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', `${r}.md`), 'utf8');
+    assert.match(text, /создавай и дописывай Write, правь Edit — не оболочкой/, r);
+    assert.match(text, /без цепочек `cd … && …`/, r);
+  }
+});
+
 test('каждый агент знает правило машины владельца: поиск без «/» и «~», docker только по задаче', () => {
   const rule = /Машина владельца/;
   for (const f of fs.readdirSync(path.join(MCFLY_ROOT, 'agents'))) {
