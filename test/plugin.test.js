@@ -128,3 +128,10 @@ test('0.26.7 (F69): пункт 5 ревьюера (skip_specs) знает иск
   assert.match(p5, /Исключение то же, что в пункте 4/); assert.match(p5, /случай, которого нет в «Простыми словами», — по-прежнему блокер/);
   assert.match(read('skills', 'mcfly-openspec', 'SKILL.md'), /Одно исключение \(0\.24\.1, 0\.26\.7\)/);
 });
+
+test('0.26.8 (F71): отклонённая штатная команда проекта — по шагам и строка для run.allow с mcfly trust владельцу', () => {
+  const read = (...p) => fs.readFileSync(path.join(MCFLY_ROOT, ...p), 'utf8');
+  const skill = read('skills', 'mcfly-process', 'SKILL.md');
+  assert.match(skill, /## Машина владельца[\s\S]*Штатную команду проекта[^\n]*run\.allow[^\n]*mcfly trust/);
+  assert.match(read('agents', 'developer.md'), /сообщи лиду отклонённую команду дословно/);
+});
