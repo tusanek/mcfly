@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, LIKE_SHOW, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, LIKE_SHOW, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -58,6 +58,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
   ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
             (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, первые 20)
+  ideas show <Iн,…>                               все поля пункта по номеру (--like Iн тоже находит пункт по номеру)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
             похожее на заведённое (team, research) — отказ, если это другое: --differs "чем отличается"
@@ -228,6 +229,14 @@ export async function main(argv) {
         if (found.length > shown.length) log(`…и ещё ${found.length - shown.length} с меньшим числом общих слов — уточните запрос`);
         return 0;
       }
+      if (sub === 'show') {
+        // 0.26.6 (F72): один или несколько пунктов по номеру — все поля
+        const ids = [...new Set(String(rest[0] || '').split(',').map((x) => x.trim()).filter(Boolean))];
+        if (!ids.length) { console.error('Нужен номер: mcfly ideas show <Iн,…>'); return 1; }
+        const miss = ids.filter((id) => !findIdea(data, id));
+        if (miss.length) { console.error(`${miss.join(', ')}: такого предложения нет`); return 1; }
+        log(ids.map((id) => formatIdea(findIdea(data, id))).join('\n\n')); return 0;
+      }
       if (sub === 'add') {
         try {
           const it = addIdea(data, { title: values.title, benefit: values.benefit, how: values.how || '', source: values.source, ref: values.ref || '', size: values.size, needsOwner: values['needs-owner'] || '', newArguments: values['new-arguments'] || '', differs: values.differs || '', now, runId: runIdEnv });
@@ -271,7 +280,7 @@ export async function main(argv) {
         if (!r.idea || r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
         saveIdeas(p, data); log(`${r.idea.id}: возвращён владельцу — в сводке кнопки «всё равно делать» и «закрыть без работы»; в прогоне не планируйте`); return 0;
       }
-      console.error('mcfly ideas list | add | set | done | first | hold'); return 1;
+      console.error('mcfly ideas list | show | add | set | done | first | hold'); return 1;
     }
     case 'question': {
       const data = loadQuestions(p);

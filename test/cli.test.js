@@ -319,6 +319,20 @@ test('0.26.5 (F13, F70): ideas list --like длинным запросом по�
   assert.match(many, /…и ещё 6 с меньшим числом общих слов — уточните запрос/);
 });
 
+test('0.26.6 (F72): ideas show Iн — все поля пункта; --like по номеру; неизвестный номер — отказ', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  cli(['ideas', 'add', '--title', 'Тёмная тема экрана', '--benefit', 'глаза не устают', '--how', 'переключатель в настройках', '--source', 'owner-backlog', '--size', 'S'], dir);
+  cli(['ideas', 'add', '--title', 'Отчёт в чат', '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'M'], dir);
+  cli(['ideas', 'set', 'I2', 'rejected', '--note', 'не нужно'], dir);
+  const one = cli(['ideas', 'show', 'i1'], dir); assert.equal(one.status, 0, one.stderr);
+  assert.match(one.stdout, /^I1 \[в списке\] Тёмная тема экрана$/m); assert.match(one.stdout, /Что даст: глаза не устают/); assert.match(one.stdout, /Как: переключатель в настройках/);
+  assert.doesNotMatch(one.stdout, /I2 /);
+  const two = cli(['ideas', 'show', 'I1,I2'], dir).stdout; assert.match(two, /Причина отказа: не нужно/);
+  const bad = cli(['ideas', 'show', 'I9'], dir); assert.equal(bad.status, 1); assert.match(bad.stderr, /I9: такого предложения нет/);
+  assert.match(cli(['ideas', 'list', '--like', 'I2', '--short'], dir).stdout, /^I2 \[отклонено\] Отчёт в чат$/m);
+  assert.match(cli(['ideas', 'nosuch'], dir).stderr, /ideas list \| show \|/);
+});
+
 test('F52: --help у команды и подкоманды — только её строки справки', () => {
   const dir = tmpDir();
   const sub = cli(['ideas', 'add', '--help'], dir).stdout;

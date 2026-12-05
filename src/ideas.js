@@ -93,7 +93,19 @@ export function titleMatch(query, title) {
 /** Сколько пунктов --like показывать: остальные — строкой «ещё N» (0.26.5). */
 export const LIKE_SHOW = 20;
 /** Пункты, подходящие под запрос --like: больше общих слов — раньше, при равенстве — порядок списка. */
-export const ideasLike = (ideas, query) => ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([x]) => x);
+// 0.26.6 (F72): запрос — номер пункта («I489», «i489»), тогда сам этот пункт
+export const ideasLike = (ideas, query) => /^\s*I\d+\s*$/i.test(query) ? ideas.filter((x) => String(x.id).toUpperCase() === String(query).trim().toUpperCase()) : ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([x]) => x);
+const SHOW_LABELS = { benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
+/** 0.26.6 (F72): все поля одного пункта для `ideas show` — роли читали ideas.yaml руками. Пустые поля не выводятся. */
+export function formatIdea(x) {
+  const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
+  const lines = [`${x.id} [${st}] ${x.title}`];
+  for (const [k, v] of Object.entries(x)) {
+    if (['id', 'title', 'status'].includes(k) || v === '' || v == null || (Array.isArray(v) && !v.length)) continue;
+    lines.push(`  ${SHOW_LABELS[k] || k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
+  }
+  return lines.join('\n');
+}
 /** Похожие пункты (кроме отклонённых): в списке, взятые, спланированные, сделанные, на обсуждении. */
 export const similarIdeas = (data, title) => data.ideas.filter((x) => x.status !== 'rejected' && titleSimilar(x.title, title));
 const AUTO_SOURCES = new Set(['team', 'research']);
