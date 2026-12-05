@@ -22,6 +22,8 @@ const approved = (tasks = '- [ ] a\n- [x] b\n') => ({ tasks, meta: { schema: 'sp
 test('0.5.11: доли лимитов из rate_limit_event; прочие строки — null', () => {
   assert.deepEqual(rateLimitInfo(JSON.stringify(rl(0.28, 0.3))), { five_hour: 0.28, seven_day: 0.3 });
   assert.equal(rateLimitInfo(JSON.stringify({ type: 'assistant' })), null);
+  const withReset = { type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.86, resetsAt: 1796505000 }, seven_day: { utilization: 0.1, resetsAt: 1796814000 } } } };
+  assert.deepEqual(rateLimitInfo(JSON.stringify(withReset)), { five_hour: 0.86, seven_day: 0.1, five_hour_resets_at: new Date(1796505000 * 1000).toISOString(), seven_day_resets_at: new Date(1796814000 * 1000).toISOString() });
   assert.equal(rateLimitInfo('не json'), null);
 });
 

@@ -99,12 +99,15 @@ export function apiRetryWatch({ stallMs = 10 * 60_000, spanMs = 20 * 60_000, clo
   };
 }
 
-/** Доли лимитов подписки из события rate_limit_event потока stream-json: { five_hour, seven_day } от 0 до 1 или null. */
+/** Доли лимитов подписки из события rate_limit_event потока stream-json: { five_hour, seven_day } от 0 до 1 (и время обнуления окон, если есть) или null. */
 export function rateLimitInfo(line) {
   let ev; try { ev = JSON.parse(line); } catch { return null; }
   const w = ev?.type === 'rate_limit_event' ? ev.rate_limit_info?.unifiedWindows : null;
   if (!w || w.seven_day?.utilization == null) return null;
-  return { five_hour: w.five_hour?.utilization ?? null, seven_day: w.seven_day.utilization };
+  // 0.26.14: когда окно обнулится (resetsAt, секунды) — для предупреждения перед ручным запуском; нет в событии — поля нет
+  const at = (x) => (Number(x?.resetsAt) > 0 ? { resets_at: new Date(Number(x.resetsAt) * 1000).toISOString() } : null);
+  const r5 = at(w.five_hour); const r7 = at(w.seven_day);
+  return { five_hour: w.five_hour?.utilization ?? null, seven_day: w.seven_day.utilization, ...(r5 ? { five_hour_resets_at: r5.resets_at } : {}), ...(r7 ? { seven_day_resets_at: r7.resets_at } : {}) };
 }
 
 export function parseResult({ exitCode, stdout, stderr, timedOut, aborted = null }) {
