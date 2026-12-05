@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, ideasLike, LIKE_SHOW, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -57,7 +57,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
   ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
-            (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше)
+            (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, первые 20)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
             похожее на заведённое (team, research) — отказ, если это другое: --differs "чем отличается"
@@ -217,12 +217,15 @@ export async function main(argv) {
         const held = words.some(isHeldWord); const statuses = words.filter((x) => !isHeldWord(x)).map(ideaStatusOf);
         const byStatus = data.ideas.filter((i) => !words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at));
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
-        const shown = values.like ? ideasLike(byStatus, values.like) : byStatus;
+        const found = values.like ? ideasLike(byStatus, values.like) : byStatus;
+        // 0.26.5 (F13, F70): --like находит пункты и по одному общему слову — длинный запрос даёт много строк, показываем самые близкие
+        const shown = values.like ? found.slice(0, LIKE_SHOW) : found;
         for (const x of shown) {
           const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
           if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
           log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
+        if (found.length > shown.length) log(`…и ещё ${found.length - shown.length} с меньшим числом общих слов — уточните запрос`);
         return 0;
       }
       if (sub === 'add') {

@@ -305,6 +305,20 @@ test('F53, F57, F61: ideas list --like ищет по словам запроса
   assert.equal(like('совсем другое про погоду'), '');
 });
 
+test('0.26.5 (F13, F70): ideas list --like длинным запросом показывает и пункты с одним общим словом; вывод ограничен', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
+  add('Сжатие разросшихся требований'); add('Короткое правило вместо длинного'); add('Журнал задач: прошлый статус подписью под строкой'); add('Тёмная тема экрана');
+  const like = (q) => cli(['ideas', 'list', '--like', q, '--short'], dir).stdout;
+  const long = like('сжать сжатие короткое правило');
+  assert.match(long, /I1 /); assert.match(long, /^I2 /m); assert.doesNotMatch(long, /I3 |I4 /);
+  assert.match(like('журнал задач прошлый статус подпись под строкой'), /^I3 /);
+  for (let i = 0; i < 25; i++) add(`Экран номер ${i + 1} отдельный пункт`);
+  const many = like('экран');
+  assert.equal(many.split('\n').filter((l) => /^I\d+ /.test(l)).length, 20);
+  assert.match(many, /…и ещё 6 с меньшим числом общих слов — уточните запрос/);
+});
+
 test('F52: --help у команды и подкоманды — только её строки справки', () => {
   const dir = tmpDir();
   const sub = cli(['ideas', 'add', '--help'], dir).stdout;
