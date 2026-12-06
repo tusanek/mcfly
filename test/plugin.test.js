@@ -105,6 +105,23 @@ test('0.26.12: разработчик и тестировщик пишут фа�
   }
 });
 
+test('0.26.19: правило записи файлов называет обходы прямо; планировщик тоже пишет инструментами', () => {
+  for (const r of ['developer', 'tester', 'planner']) {
+    const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', `${r}.md`), 'utf8');
+    assert.match(text, /Файлы пиши инструментами \(0\.26\.12, 0\.26\.19\)/, r);
+    assert.match(text, /`python3 - <<EOF` или `node -e` с записью в файл и скрипт правки во временном файле/, r);
+    assert.match(text, /`sed -i\.bak`/, r);
+  }
+});
+
+test('0.26.18: лид сливает только проверенное — правка после вердикта означает новый круг', () => {
+  const run = fs.readFileSync(path.join(MCFLY_ROOT, 'prompts', 'run.md'), 'utf8');
+  assert.match(run, /«принято» тестировщика и «одобрено» ревьюера относятся к последнему коммиту ветки/);
+  assert.match(run, /Правку после последнего круга не сливай на слове разработчика: ветка ждёт/);
+  assert.match(run, /5\. Интеграция\. Сливается изменение, чей последний коммит принят тестировщиком и одобрен ревьюером/);
+  assert.match(fs.readFileSync(path.join(MCFLY_ROOT, 'skills', 'mcfly-process', 'SKILL.md'), 'utf8'), /сливается только то, что тестировщик и ревьюер проверили на последнем коммите ветки/);
+});
+
 test('каждый агент знает правило машины владельца: поиск без «/» и «~», docker только по задаче', () => {
   const rule = /Машина владельца/;
   for (const f of fs.readdirSync(path.join(MCFLY_ROOT, 'agents'))) {

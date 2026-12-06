@@ -163,21 +163,45 @@ export function followupBlock(change, cfg, { parentArchived, used = 0, category 
  * Отпечаток плана (0.16.1): proposal.md и список задач без отметок «сделано». Быстрое одобрение относится к этому тексту:
  * изменился — одобрение больше не действует (иначе после «Одобрено сразу» в план можно было бы дописать что угодно).
  */
-export function planHash(change) {
-  const tasks = readText(path.join(change.dir, 'tasks.md'), '').replace(/^(\s*[-*+] )\[[ xX]\]/gm, '$1[ ]');
+const unmark = (text) => text.replace(/^(\s*[-*+] )\[[ xX]\]/gm, '$1[ ]');
+const sha = (text, n = 32) => crypto.createHash('sha256').update(text).digest('hex').slice(0, n);
+function planText(change) {
   // 0.19.0: строки «Картинка:» в отпечаток не входят — картинки к образцам можно дорисовать после одобрения
   // Вырезаются только настоящие строки картинок: в разделе образцов, вне блока, с путём к PNG/JPG — иначе так можно было бы
   // дописать в одобренный план что угодно, не вернув его владельцу.
   const lines = readText(path.join(change.dir, 'proposal.md'), '').split('\n'); const skip = picturesInSamples(lines);
-  const proposal = lines.filter((_, i) => !skip.has(i)).join('\n');
-  return crypto.createHash('sha256').update(`${proposal}\n---\n${tasks}`).digest('hex').slice(0, 32);
+  return { proposal: lines.filter((_, i) => !skip.has(i)).join('\n'), tasks: readText(path.join(change.dir, 'tasks.md'), '') };
+}
+export function planHash(change) {
+  const { proposal, tasks } = planText(change);
+  return sha(`${proposal}\n---\n${unmark(tasks)}`);
+}
+/**
+ * 0.26.16: построчный отпечаток плана — для сверки, которая прощает пояснение исполнителя у сделанной задачи
+ * («- [x] 2.1 (правка не понадобилась: …) …» или «… (так и было)» в конце): это не план, а из-за такой приписки быстро
+ * одобренный план считался изменённым, и прогон подряд не запускался. Остальное — как у planHash: любая другая правка возвращает план.
+ */
+export function planLines(change) {
+  const { proposal, tasks } = planText(change);
+  return { proposal: sha(proposal, 16), tasks: tasks.split('\n').map((l) => sha(unmark(l), 12)) };
+}
+const DONE = /^\s*[-*+] \[[xX]\]/;
+const noteVariants = (line) => {
+  const head = line.replace(/^(\s*[-*+] \[[xX]\] (?:\d+(?:\.\d+)*\.? )?)\([^()]*\) /, '$1'); const tail = (l) => l.replace(/ \([^()]*\)\s*$/, '');
+  return [head, tail(line), tail(head)];
+};
+function linesIntact(change, saved) {
+  if (!saved || !Array.isArray(saved.tasks)) return false;
+  const { proposal, tasks } = planText(change); const lines = tasks.split('\n');
+  if (sha(proposal, 16) !== saved.proposal || lines.length !== saved.tasks.length) return false;
+  return lines.every((l, i) => sha(unmark(l), 12) === saved.tasks[i] || (DONE.test(l) && noteVariants(l).some((v) => sha(unmark(v), 12) === saved.tasks[i])));
 }
 /** Одобрить быстрым путём: решение кода по признакам плана; отпечаток плана сохраняется в метаданных. */
 export function approveFast(change, note = '', now = new Date(), { by = 'fast', followupOf = '' } = {}) {
-  return writeMeta(change, { ...change.mcfly, approval: 'approved', decided_at: now.toISOString(), by, note, fast_hash: planHash(change), fast_kind: fastKind(change), ...(followupOf ? { followup_of: followupOf } : {}) });
+  return writeMeta(change, { ...change.mcfly, approval: 'approved', decided_at: now.toISOString(), by, note, fast_hash: planHash(change), fast_lines: planLines(change), fast_kind: fastKind(change), ...(followupOf ? { followup_of: followupOf } : {}) });
 }
 /** План быстро одобренного изменения тот же, что был при одобрении (нет отпечатка — не тот же). */
-export const fastPlanIntact = (change) => Boolean(change.mcfly.fast_hash) && change.mcfly.fast_hash === planHash(change);
+export const fastPlanIntact = (change) => Boolean(change.mcfly.fast_hash) && (change.mcfly.fast_hash === planHash(change) || linesIntact(change, change.mcfly.fast_lines));
 /**
  * Перепроверка быстрых одобрений (0.16.1): если proposal.md или список задач изменились после одобрения, изменение
  * возвращается на одобрение владельца. Вызывается в начале и в конце прогона. Возвращает возвращённые изменения.

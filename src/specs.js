@@ -3,6 +3,8 @@
 // Здесь только замер: предупреждение в approval request и строка в контексте прогона; пересмотр — отдельным планом.
 import fs from 'node:fs';
 import path from 'node:path';
+import YAML from 'yaml';
+import { readText, writeText } from './util.js';
 
 /** Требования из текста spec.md: [{ name, chars }] — от «### Requirement:» до следующего требования или раздела «## ». */
 export function requirementsOf(text) {
@@ -113,4 +115,24 @@ export function condenseCheck(change, projectDir, cfg, target) {
     if (refs.length) warnings.push(`на старое имя «${name}» ссылаются другие требования: ${refs.slice(0, 5).join(', ')}${refs.length > 5 ? ` и ещё ${refs.length - 5}` : ''}. Оставьте прежнее имя: в «## RENAMED Requirements» старое — во временное, временное — в REMOVED, короткое — в ADDED под прежним именем; ссылки тогда не правятся`);
   }
   return { area, name, before: old.chars, after, warnings };
+}
+
+/**
+ * 0.26.15 (F73): отклонённые владельцем сжатия. Отказ хранится в .openspec.yaml изменения, а папку закрытого изменения лид
+ * удаляет в шаге 0 — вместе с ней пропадал бы и отказ, и контекст снова предлагал бы сжать то же требование. В начале прогона
+ * отказ переписывается в mcfly/condense-declined.yaml; вернуть требование к сжатию — убрать его строку из файла (в сессии).
+ */
+export function loadDeclinedCondense(p) {
+  const list = YAML.parse(readText(p.condenseDeclined, '')) || [];
+  return Array.isArray(list) ? list.filter((x) => x && x.area && x.name) : [];
+}
+export function rememberDeclinedCondense(p, changes, now = new Date()) {
+  const list = loadDeclinedCondense(p);
+  const fresh = changes.filter((c) => c.mcfly.condense && c.mcfly.approval === 'rejected')
+    .filter((c) => !list.some((x) => x.area === c.mcfly.condense.area && x.name === c.mcfly.condense.name));
+  if (!fresh.length) return list;
+  const add = fresh.map((c) => ({ area: c.mcfly.condense.area, name: c.mcfly.condense.name, change: c.name, at: c.mcfly.decided_at || now.toISOString(), ...(c.mcfly.note ? { note: c.mcfly.note } : {}) }));
+  const out = [...list, ...add];
+  writeText(p.condenseDeclined, `# Сжатия требований, отклонённые владельцем: mcfly их больше не предлагает. Вернуть — удалить строку.\n${YAML.stringify(out)}`);
+  return out;
 }

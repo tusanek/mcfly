@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { paths } from './state.js';
+import { rememberDeclinedCondense } from './specs.js';
 import { loadConfig, autoDefault, maxChanges } from './config.js';
 import { loadEnv } from './env.js';
 import { matchSlot, parseSlot } from './window.js';
@@ -388,6 +389,8 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const nightHandoff = lastSlot ? `Это последний прогон ночи: репортёр также готовит текст ${nightFile}, а ты записываешь его в этот файл — передачу «ночь → день» по формату скилла mcfly-process (раздел «Передача смены»), со ссылками на прогоны ночи.` : '';
     // 0.16.0: сколько изменений берёт этот прогон — число из запуска (--changes, кнопка в боте), ночной или дневной предел
     const limit = maxChanges(cfg, mode, changes);
+    // 0.26.15 (F73): отказы от сжатия — в mcfly/condense-declined.yaml до того, как лид удалит папку закрытого изменения
+    rememberDeclinedCondense(p, listChanges(p.openspecChanges), now);
     const prompt = buildLeadPrompt({ cfg, p, runId: id, mode, deadline, context: buildContext(p, cfg, { handoff: true, limit }), nightHandoff, limit });
     // 0.22.0: run.allow — только подтверждённые владельцем (mcfly trust): config.yaml агент может поправить
     const trusted = commandsTrusted(projectDir, cfg);

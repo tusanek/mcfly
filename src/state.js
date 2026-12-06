@@ -19,6 +19,7 @@ export function paths(projectDir) {
     logs: path.join(root, 'logs'),
     shifts: path.join(root, 'shifts'),
     openspecChanges: path.join(projectDir, 'openspec', 'changes'),
+    condenseDeclined: path.join(root, 'condense-declined.yaml'),
   };
 }
 export function loadState(p) { return readJson(p.state, {}) || {}; }
