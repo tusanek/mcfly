@@ -209,6 +209,23 @@ test('0.16.1: быстрое одобрение привязано к текст
   // быстрое одобрение без отпечатка (запись руками) — тоже на одобрение владельца
   setApproval(get(), 'approved', 'fast'); assert.equal(recheckFast(listChanges(p.openspecChanges)).length, 1);
 });
+test('0.26.16: пояснение исполнителя у сделанной задачи план не меняет; новая скобка у открытой и правка текста — меняют', () => {
+  const dir = bareProject(); const p = paths(dir);
+  const cdir = addChange(dir, 'quiet', { proposal: QUIET });
+  const tasks = (t) => fs.writeFileSync(path.join(cdir, 'tasks.md'), t);
+  const BASE = '## 1. Тест\n\n- [ ] 1.1 Добавить тест на итог (design.md, решение 1)\n\n## 2. Правка\n\n- [ ] 2.1 Если тест падает — исправить\n';
+  tasks(BASE);
+  const get = () => listChanges(p.openspecChanges).find((c) => c.name === 'quiet');
+  approveFast(get(), 'быстрый путь'); assert.ok(get().mcfly.fast_lines);
+  const intact = (t) => { tasks(t); return fastPlanIntact(get()); };
+  assert.equal(intact(BASE.replace('[ ] 1.1', '[x] 1.1').replace('[ ] 2.1 ', '[x] 2.1 (правка не понадобилась: тест прошёл сразу) ')), true, 'пояснение после номера');
+  assert.equal(intact(BASE.replace('[ ] 1.1', '[x] 1.1').replace('[ ] 2.1 Если тест падает — исправить', '[x] 2.1 Если тест падает — исправить (не понадобилось)')), true, 'пояснение в конце, у соседней задачи своя скобка');
+  assert.equal(intact(BASE.replace('[ ] 2.1 ', '[ ] 2.1 (и новая кнопка) ')), false, 'у открытой задачи — это план');
+  assert.equal(intact(BASE.replace('[ ] 2.1 Если тест падает — исправить', '[x] 2.1 Исправить и добавить кнопку')), false, 'текст сделанной задачи переписан');
+  assert.equal(intact(`${BASE}- [x] 2.2 (сделано) Ещё задача\n`), false, 'новая задача');
+  tasks(BASE.replace('[ ] 2.1 ', '[x] 2.1 (не понадобилось) '));
+  assert.deepEqual(recheckFast(listChanges(p.openspecChanges)), []);
+});
 test('0.16.1: approval request сохраняет отпечаток; добавленная после одобрения задача возвращает план в начале прогона', async () => {
   const dir = gitRepo(bareProject()); const p = paths(dir);
   fs.writeFileSync(p.config, 'project: demo\nideas:\n  fast_sizes: [S]\n');
