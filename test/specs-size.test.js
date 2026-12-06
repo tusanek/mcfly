@@ -157,6 +157,26 @@ test('контекст: предлагает сжать самое длинно�
   assert.doesNotMatch(ctx, /спланируй сжатие одного/);
 });
 
+test('контекст: отклонённое сжатие не предлагается снова — и после удаления папки изменения (0.26.15, F73)', async () => {
+  const { rememberDeclinedCondense, loadDeclinedCondense } = await import('../src/specs.js');
+  const { setApproval } = await import('../src/approvals.js');
+  const dir = condenseProject(); const p = paths(dir); const conf = parseConfig(fs.readFileSync(p.config, 'utf8'));
+  writeSpec(dir, 'measures', req('Прошедший день', 120) + req('Вес', 60));
+  condenseChange(dir, 'condense-day', GOOD);
+  assert.equal(cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день'], dir).status, 0);
+  setApproval(listChanges(p.openspecChanges).find((x) => x.name === 'condense-day'), 'rejected', 'human', 'сжатия пока не берём');
+  const offer = (ctx) => /спланируй сжатие одного требования — «([^»]+)»/.exec(ctx)?.[1];
+  assert.equal(offer(buildContext(p, conf)), 'Вес');
+  rememberDeclinedCondense(p, listChanges(p.openspecChanges));
+  assert.deepEqual(loadDeclinedCondense(p).map((x) => [x.area, x.name, x.note]), [['measures', 'Прошедший день', 'сжатия пока не берём']]);
+  rememberDeclinedCondense(p, listChanges(p.openspecChanges));
+  assert.equal(loadDeclinedCondense(p).length, 1);
+  fs.rmSync(path.join(p.openspecChanges, 'condense-day'), { recursive: true });
+  assert.equal(offer(buildContext(p, conf)), 'Вес');
+  writeSpec(dir, 'measures', req('Прошедший день', 120));
+  assert.doesNotMatch(buildContext(p, conf), /спланируй сжатие/);
+});
+
 test('правила сжатия: скилл, планировщик, тестировщик, ревьюер', () => {
   const read = (f) => fs.readFileSync(path.join(MCFLY_ROOT, f), 'utf8');
   assert.match(read('skills/mcfly-openspec/SKILL.md'), /## Сжатие требования \(0\.26\.0\)[\s\S]*Ни один случай не теряется[\s\S]*--condense/);

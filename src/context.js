@@ -6,7 +6,7 @@ import { branchProgress, teamWorktrees } from './git.js';
 import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
-import { oversizeSpecs } from './specs.js';
+import { oversizeSpecs, loadDeclinedCondense } from './specs.js';
 import { loadIdeas, takenInOrder, syncDoneIdeas } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
 
@@ -124,8 +124,11 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     L.push('', line);
     // 0.26.0 (F66): сжатие — по одному: пока прошлое ждёт одобрения или в работе, новое не начинать
     if (cfg.specs.condense && big.reqs.length) {
-      const open = listChanges(p.openspecChanges).filter((c) => c.mcfly.condense && c.mcfly.approval !== 'rejected');
-      const next = big.reqs.find((r) => !open.some((c) => c.mcfly.condense.area === r.area && c.mcfly.condense.name === r.name));
+      const all = listChanges(p.openspecChanges).filter((c) => c.mcfly.condense);
+      const open = all.filter((c) => c.mcfly.approval !== 'rejected');
+      // 0.26.15 (F73): отклонённое владельцем сжатие не предлагается снова — ни пока папка изменения есть, ни после её удаления
+      const declined = [...all.filter((c) => c.mcfly.approval === 'rejected').map((c) => c.mcfly.condense), ...loadDeclinedCondense(p)];
+      const next = big.reqs.find((r) => ![...open.map((c) => c.mcfly.condense), ...declined].some((x) => x.area === r.area && x.name === r.name));
       if (open.length) L.push(`Сжатие требований: ${open.map((c) => `${c.name} — «${truncate(c.mcfly.condense.name, 80)}» (${c.mcfly.approval === 'approved' ? 'одобрено, сделай в обычном порядке' : 'ждёт одобрения владельца'})`).join('; ')}. Новое сжатие не начинай.`);
       else if (next) L.push(`Сжатие требований: если после работы по плану остаётся время, спланируй сжатие одного требования — «${truncate(next.name, 80)}» (${next.area}, ${next.chars} знаков); как — раздел «Сжатие требования» скилла mcfly-openspec. Запрос: mcfly approval request <имя> --condense "${next.area}/${next.name}". Одно за раз, одобряет владелец.`);
     }
