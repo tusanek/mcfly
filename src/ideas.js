@@ -68,7 +68,10 @@ export const findIdea = (data, id) => data.ideas.find((x) => String(x.id).toUppe
  * сделанного пункта и пары «то же на сегодня / на завтра», почти не задевает просто соседние темы.
  */
 const STOP = new Set(['что', 'как', 'для', 'при', 'без', 'это', 'или', 'так', 'там', 'тут', 'его', 'она', 'они', 'оно', 'все', 'всё', 'уже', 'ещё', 'еще', 'нет', 'над', 'под', 'про', 'чем', 'где', 'когда', 'если', 'только', 'тоже', 'также', 'после', 'перед', 'вместо', 'один', 'одним', 'одна', 'the', 'and', 'for', 'with']);
-const stems = (s) => new Set(norm(s).split(' ').filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)).map((w) => w.slice(0, 5)));
+// 0.26.17: слово через дефис — одно слово: «мини-приложение» давало две основы («мини», «прило»), и пункты, где общее только
+// это слово, считались близкими (два общих) и обходили фильтр --like 0.26.13 — хвост из старых пунктов по возрастанию номера
+const joinHyphens = (s) => String(s || '').replace(/(\p{L})[-‐‑](?=\p{L})/gu, '$1');
+const stems = (s) => new Set(norm(joinHyphens(s)).split(' ').filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)).map((w) => w.slice(0, 5)));
 export function titleSimilar(a, b) {
   const x = stems(a); const y = stems(b);
   const common = [...x].filter((w) => y.has(w)).length;

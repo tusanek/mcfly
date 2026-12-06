@@ -337,6 +337,19 @@ test('0.26.13: ideas list --like не добивает вывод пунктам
   assert.deepEqual(ids(like('I3')), ['I3'], 'поиск по номеру не меняется');
 });
 
+test('0.26.17: слово через дефис — одно общее слово, а не два: фильтр --like не обходится', () => {
+  const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
+  const add = (title) => cli(['ideas', 'add', '--title', title, '--benefit', 'польза', '--source', 'owner-backlog', '--size', 'S'], dir);
+  for (const t of ['Тёмная тема мини-приложения', 'Шрифт мини-приложения крупнее', 'Мини-приложение открывается быстрее', 'Иконка мини-приложения', 'Подсказки в мини-приложении', 'Звук в мини-приложении'])
+    add(t);
+  for (let i = 0; i < 5; i++) add(`Голосовое сообщение надиктовать вариант ${i + 1}`);
+  const ids = (out) => out.split('\n').filter((l) => /^I\d+ /.test(l)).map((l) => l.split(' ')[0]);
+  const out = cli(['ideas', 'list', '--like', 'голосовое надиктовать мини-приложение', '--short'], dir).stdout;
+  assert.deepEqual(ids(out).sort(), ['I10', 'I11', 'I7', 'I8', 'I9'], 'пункты только с «мини-приложением» — одно общее слово, скрыты');
+  assert.match(out, /…и ещё 6 с меньшим числом общих слов/);
+  assert.equal(ids(cli(['ideas', 'list', '--like', 'мини-приложение', '--short'], dir).stdout).length, 6);
+});
+
 test('0.26.6 (F72): ideas show Iн — все поля пункта; --like по номеру; неизвестный номер — отказ', () => {
   const dir = tmpDir(); cli(['init', '--name', 'demo'], dir);
   cli(['ideas', 'add', '--title', 'Тёмная тема экрана', '--benefit', 'глаза не устают', '--how', 'переключатель в настройках', '--source', 'owner-backlog', '--size', 'S'], dir);
