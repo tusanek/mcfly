@@ -110,6 +110,13 @@ test('0.26.20: правило записи файлов — утвердител
   assert.doesNotMatch(skill, /sed -i|python3 - <<|cat >>/);
 });
 
+test('0.26.22: лид не ждёт по часам через sleep; при сбое проверки разрешений — сначала промежуточный отчёт', () => {
+  const run = fs.readFileSync(path.join(MCFLY_ROOT, 'prompts', 'run.md'), 'utf8');
+  assert.match(run, /По часам не жди \(0\.26\.22\)/);
+  assert.match(run, /Пауза `sleep` — только чтобы переждать сбой, не дольше 5 минут за раз/);
+  assert.match(run, /сначала запиши промежуточный \{\{RUN_DIR\}\}\/summary\.md/);
+});
+
 test('0.26.18: лид сливает только проверенное — правка после вердикта означает новый круг', () => {
   const run = fs.readFileSync(path.join(MCFLY_ROOT, 'prompts', 'run.md'), 'utf8');
   assert.match(run, /«принято» тестировщика и «одобрено» ревьюера относятся к последнему коммиту ветки/);
