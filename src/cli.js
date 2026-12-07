@@ -57,7 +57,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
   ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
-            (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, первые 20; при пяти и больше пунктах с двумя общими словами пункты с одним не показываются)
+            (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, при равенстве новые выше, первые 20; при пяти и больше пунктах с двумя общими словами пункты с одним не показываются, иначе — не больше 5 таких)
   ideas show <Iн,…>                               все поля пункта по номеру (--like Iн тоже находит пункт по номеру)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
@@ -220,13 +220,15 @@ export async function main(argv) {
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
         // 0.26.5 (F13, F70): --like находит пункты и по одному общему слову — длинный запрос даёт много строк, показываем самые близкие;
         // 0.26.13: при пяти и больше близких пункты с одним общим словом не показываются
-        const { shown, hidden } = values.like ? likeShown(likeScored(byStatus, values.like)) : { shown: byStatus, hidden: 0 };
+        const { shown, hidden } = values.like ? likeShown(likeScored(byStatus, values.like), values.like) : { shown: byStatus, hidden: 0 };
         for (const x of shown) {
           const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
           if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
           log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
         if (hidden) log(`…и ещё ${hidden} с меньшим числом общих слов — уточните запрос`);
+        // 0.26.21 (F75): пустой вывод не отличался от сбоя — роль не знала, прошла ли проверка на повтор
+        if (values.like && !shown.length) log(`По названиям ничего похожего на «${values.like}» — поиск идёт только по названиям пунктов`);
         return 0;
       }
       if (sub === 'show') {

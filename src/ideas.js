@@ -71,7 +71,10 @@ const STOP = new Set(['что', 'как', 'для', 'при', 'без', 'это'
 // 0.26.17: слово через дефис — одно слово: «мини-приложение» давало две основы («мини», «прило»), и пункты, где общее только
 // это слово, считались близкими (два общих) и обходили фильтр --like 0.26.13 — хвост из старых пунктов по возрастанию номера
 const joinHyphens = (s) => String(s || '').replace(/(\p{L})[-‐‑](?=\p{L})/gu, '$1');
-const stems = (s) => new Set(norm(joinHyphens(s)).split(' ').filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)).map((w) => w.slice(0, 5)));
+// 0.26.21 (F75): у слова из 5 букв основа — без последней буквы: «сфера» и «сферы» давали разные основы («сфера», «сферы»)
+// и не находили друг друга; слова из 3–4 букв — целиком («сфер», «день»), длиннее — первые 5 букв, как раньше
+const stem = (w) => (w.length >= 5 ? w.slice(0, Math.min(5, w.length - 1)) : w);
+const stems = (s) => new Set(norm(joinHyphens(s)).split(' ').filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOP.has(w)).map(stem));
 export function titleSimilar(a, b) {
   const x = stems(a); const y = stems(b);
   const common = [...x].filter((w) => y.has(w)).length;
@@ -95,21 +98,27 @@ export function titleMatch(query, title) {
 }
 /** Сколько пунктов --like показывать: остальные — строкой «ещё N» (0.26.5). */
 export const LIKE_SHOW = 20;
-/** Пункты, подходящие под запрос --like: больше общих слов — раньше, при равенстве — порядок списка. */
+/** Пункты, подходящие под запрос --like: больше общих слов — раньше, при равенстве — новые выше (0.26.21: старые сделанные пункты забивали выдачу). */
 // 0.26.6 (F72): запрос — номер пункта («I489», «i489»), тогда сам этот пункт
 export const ideasLike = (ideas, query) => likeScored(ideas, query).map(([x]) => x);
 /** То же с числом общих слов: [[пункт, n], …]; поиск по номеру — n = Infinity. */
-export const likeScored = (ideas, query) => /^\s*I\d+\s*$/i.test(query) ? ideas.filter((x) => String(x.id).toUpperCase() === String(query).trim().toUpperCase()).map((x) => [x, Infinity]) : ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+export const likeScored = (ideas, query) => /^\s*I\d+\s*$/i.test(query) ? ideas.filter((x) => String(x.id).toUpperCase() === String(query).trim().toUpperCase()).map((x) => [x, Infinity]) : ideas.map((x) => [x, titleMatch(query, x.title)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || idNum(b[0]) - idNum(a[0]));
 /** Сколько пунктов с двумя и более общими словами достаточно, чтобы не показывать пункты с одним общим словом (0.26.13). */
 export const LIKE_STRONG = 5;
+/** Сколько пунктов с одним общим словом показывать, когда близких меньше LIKE_STRONG (0.26.21). */
+export const LIKE_WEAK = 5;
+const idNum = (x) => Number(String(x.id).replace(/^I/i, '')) || 0;
 /**
  * 0.26.13: что показать по --like. Длинный запрос находит по одному общему слову десятки пунктов, и хвост до LIKE_SHOW добивали
  * одни и те же старые пункты с одним случайным общим словом. Если близких (два общих слова и больше) не меньше LIKE_STRONG,
- * пункты с одним общим словом не показываются; иначе — как в 0.26.5. Возвращает { shown, hidden }.
+ * пункты с одним общим словом не показываются; иначе — все близкие и не больше LIKE_WEAK с одним общим словом (0.26.21). Возвращает { shown, hidden }.
  */
-export function likeShown(scored) {
+export function likeShown(scored, query = '') {
   const strong = scored.filter(([, n]) => n >= 2);
-  const pool = strong.length >= LIKE_STRONG ? strong : scored;
+  // 0.26.21 (F75): запрос из нескольких слов и близких меньше LIKE_STRONG — к ним не больше LIKE_WEAK пунктов с одним общим словом,
+  // а не добивка до LIKE_SHOW; у запроса из одного слова все совпадения — по одному слову, их показываем как раньше
+  const multi = stems(query).size >= 2;
+  const pool = strong.length >= LIKE_STRONG ? strong : multi ? [...strong, ...scored.filter(([, n]) => n < 2).slice(0, LIKE_WEAK)] : scored;
   const shown = pool.slice(0, LIKE_SHOW).map(([x]) => x);
   return { shown, hidden: scored.length - shown.length };
 }

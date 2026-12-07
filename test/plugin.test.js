@@ -97,21 +97,24 @@ test('0.26.11: тестировщик не прячет найденный де�
   assert.match(text, /«Принято с замечанием» при таком дефекте не бывает/);
 });
 
-test('0.26.12: разработчик и тестировщик пишут файлы инструментами, а не оболочкой', () => {
-  for (const r of ['developer', 'tester']) {
+test('0.26.20: правило записи файлов — утвердительное, без перечня команд-обходов; есть у четырёх ролей', () => {
+  for (const r of ['developer', 'tester', 'planner', 'designer']) {
     const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', `${r}.md`), 'utf8');
-    assert.match(text, /создавай и дописывай Write, правь Edit — не оболочкой/, r);
-    assert.match(text, /без цепочек `cd … && …`/, r);
+    assert.match(text, /Файлы — только Write и Edit \(0\.26\.12, 0\.26\.20\)/, r);
+    assert.match(text, /Оболочка только читает, ищет и запускает/, r);
+    // перечень дословных обходов (0.26.19) подталкивал роли писать именно эти команды
+    assert.doesNotMatch(text, /sed -i|python3 - <<|cat >>|`tee`/, r);
   }
+  const skill = fs.readFileSync(path.join(MCFLY_ROOT, 'skills', 'mcfly-process', 'SKILL.md'), 'utf8');
+  assert.match(skill, /Файлы создавай и правь только инструментами Write и Edit \(0\.26\.20\)/);
+  assert.doesNotMatch(skill, /sed -i|python3 - <<|cat >>/);
 });
 
-test('0.26.19: правило записи файлов называет обходы прямо; планировщик тоже пишет инструментами', () => {
-  for (const r of ['developer', 'tester', 'planner']) {
-    const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', `${r}.md`), 'utf8');
-    assert.match(text, /Файлы пиши инструментами \(0\.26\.12, 0\.26\.19\)/, r);
-    assert.match(text, /`python3 - <<EOF` или `node -e` с записью в файл и скрипт правки во временном файле/, r);
-    assert.match(text, /`sed -i\.bak`/, r);
-  }
+test('0.26.22: лид не ждёт по часам через sleep; при сбое проверки разрешений — сначала промежуточный отчёт', () => {
+  const run = fs.readFileSync(path.join(MCFLY_ROOT, 'prompts', 'run.md'), 'utf8');
+  assert.match(run, /По часам не жди \(0\.26\.22\)/);
+  assert.match(run, /Пауза `sleep` — только чтобы переждать сбой, не дольше 5 минут за раз/);
+  assert.match(run, /сначала запиши промежуточный \{\{RUN_DIR\}\}\/summary\.md/);
 });
 
 test('0.26.18: лид сливает только проверенное — правка после вердикта означает новый круг', () => {
@@ -142,16 +145,14 @@ test('0.7.11: полный набор тестов проекта — тольк
   assert.match(read('agents', 'tester.md'), /один раз за круг/);
 });
 
-test('0.15.6: правки владельца в основном каталоге команда не трогает; sed -i запрещён; отказ на finding add — через лида', () => {
+test('0.15.6: правки владельца в основном каталоге команда не трогает; отказ на finding add — через лида', () => {
   const read = (...p) => fs.readFileSync(path.join(MCFLY_ROOT, ...p), 'utf8');
   const skill = read('skills', 'mcfly-process', 'SKILL.md');
   assert.match(skill, /Незакоммиченные правки владельца в основном checkout команда не трогает/);
   assert.match(skill, /не копирует, не откладывает \(`git stash`\), не сбрасывает и не коммитит/);
-  assert.match(skill, /`sed -i`/);
   assert.match(skill, /передай находку лиду текстом/);
   assert.match(read('agents', 'devops.md'), /правки владельца[\s\S]*не трогай/);
   assert.match(read('agents', 'lead.md'), /кроме незакоммиченных правок владельца/);
-  assert.match(read('agents', 'developer.md'), /`sed -i`/);
   assert.match(read('prompts', 'run.md'), /кроме незакоммиченных правок владельца/);
 });
 
