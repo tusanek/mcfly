@@ -104,3 +104,12 @@ test('0.19.3: worktree link и doctor называют папки зависим
   assert.deepEqual(unsharedDeps(dir, ['miniapp/node_modules', 'guide/node_modules', '.venv']), []);
   assert.ok(!doctor({ projectDir: dir, log: () => {} }).some((c) => /worktree\.shared/.test(c.label)));
 });
+
+test('0.26.24 (F79): копия со ссылками от mcfly worktree link удаляется без --force, ссылка остаётся ссылкой', async () => {
+  const { dir, wt } = project(['miniapp/node_modules']);
+  const r = await quiet(['worktree', 'link', '--project', wt]);
+  assert.equal(r.code, 0, r.out);
+  git(dir, 'worktree', 'remove', wt);
+  assert.ok(!fs.existsSync(wt), 'копия удалена');
+  assert.ok(fs.existsSync(path.join(dir, 'miniapp', 'node_modules', '.bin', 'tsc')), 'папка зависимостей основного каталога цела');
+});

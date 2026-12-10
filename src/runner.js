@@ -72,10 +72,14 @@ export function releaseLock(p) { if (readJson(p.lock, null)?.pid === process.pid
  * не дольше CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS (10 минут простоя) и убивает их (прогон 20260929-0400), поэтому субагенты
  * только синхронные. Потолок снят на случай, если фон всё же появится: прогон ограничивает таймаут runner.
  */
+export const BASH_MAX_TIMEOUT_MS = 30 * 60_000;
 export function runEnv(baseEnv, { id, projectDir, hide = [], limit = null }) {
   const env = {
     ...cleanEnv(baseEnv), MCFLY_RUN_ID: id, MCFLY_PROJECT_DIR: projectDir, PATH: `${path.join(MCFLY_ROOT, 'bin')}:${baseEnv.PATH || ''}`,
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0',
+    // 0.26.25 (F14): без фона долгая команда (полный набор тестов) ждёт в обычном вызове; потолок Claude Code — 10 минут,
+    // и полный набор обрывался кодом 143. Поднимаем до 30 минут, если владелец не задал свой.
+    BASH_MAX_TIMEOUT_MS: baseEnv.BASH_MAX_TIMEOUT_MS || String(BASH_MAX_TIMEOUT_MS),
     // 0.21.0 (F37): хук SessionStart (mcfly context) пишет тот же лимит изменений, что промпт этого прогона
     ...(limit != null ? { MCFLY_MAX_CHANGES: String(limit) } : {}),
   };

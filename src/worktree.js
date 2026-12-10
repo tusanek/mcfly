@@ -85,5 +85,15 @@ export function pythonTestHint(mainDir, worktreeDir) {
   const venv = ['.venv', 'venv'].find((v) => has(mainDir, `${v}/bin/python`));
   const py = venv ? path.join(mainDir, venv, 'bin', 'python') : 'python3';
   const src = has(worktreeDir, 'src') ? path.join(worktreeDir, 'src') : worktreeDir;
-  return `Тесты Python из этой копии — одной командой: env -C ${worktreeDir} PYTHONPATH=${src} ${py} -m pytest [путь к тестам] (без PYTHONPATH тесты проверят код основного каталога; из основного каталога даже с PYTHONPATH на копию pytest берёт код основного каталога — запускай только из копии, и падение здесь — падение кода копии).`;
+  const flags = venvBelow311(mainDir, venv) ? '-s' : '-P -s';
+  return `Тесты Python из этой копии — одной командой: env -C ${worktreeDir} PYTHONPATH=${src} ${py} -m pytest [путь к тестам] (без PYTHONPATH тесты проверят код основного каталога; из основного каталога даже с PYTHONPATH на копию pytest берёт код основного каталога — запускай только из копии, и падение здесь — падение кода копии).\n`
+    + `Свой проверочный скрипт по коду копии — так же: env -C ${worktreeDir} PYTHONPATH=${src} ${py} ${flags} <скрипт> (ключ -I здесь не годится: он отключает PYTHONPATH, и скрипт молча берёт код основного каталога).`;
+}
+
+/** 0.26.23 (F78): ключ -P появился в Python 3.11; версию окружения берём из pyvenv.cfg, неизвестна — считаем новой. */
+function venvBelow311(mainDir, venv) {
+  if (!venv) return false;
+  let cfg = ''; try { cfg = fs.readFileSync(path.join(mainDir, venv, 'pyvenv.cfg'), 'utf8'); } catch { return false; }
+  const m = cfg.match(/^\s*version(?:_info)?\s*=\s*3\.(\d+)/m);
+  return !!m && Number(m[1]) < 11;
 }

@@ -38,6 +38,12 @@ test('F37: лимит прогона передаётся хуку через о
   assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).MCFLY_MAX_CHANGES, undefined);
 });
 
+test('F14: потолок одной команды в прогоне — 30 минут, свой у владельца сохраняется', () => {
+  assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).BASH_MAX_TIMEOUT_MS, '1800000');
+  assert.equal(runEnv({ PATH: '/bin', BASH_MAX_TIMEOUT_MS: '3600000' }, { id: 'x', projectDir: '/p' }).BASH_MAX_TIMEOUT_MS, '3600000');
+  assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1', 'фон по-прежнему выключен');
+});
+
 test('F19/F34: подсказка тестов Python из worktree — только в Python-проекте', async () => {
   const { pythonTestHint } = await import('../src/worktree.js');
   const main = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-py-')); const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-wt-'));
@@ -47,6 +53,11 @@ test('F19/F34: подсказка тестов Python из worktree — толь
   const h = pythonTestHint(main, wt);
   assert.ok(h.includes(`env -C ${wt} PYTHONPATH=${path.join(wt, 'src')} ${path.join(main, '.venv', 'bin', 'python')} -m pytest`), h);
   assert.match(h, /падение здесь — падение кода копии/, 'F43: падение в копии — не окружение');
+  // F78: свой скрипт — с PYTHONPATH на копию и -P -s, а не -I (он отключает PYTHONPATH)
+  assert.ok(h.includes(`PYTHONPATH=${path.join(wt, 'src')} ${path.join(main, '.venv', 'bin', 'python')} -P -s <скрипт>`), h);
+  assert.match(h, /-I здесь не годится/);
+  fs.writeFileSync(path.join(main, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\nversion = 3.10.12\n');
+  assert.ok(pythonTestHint(main, wt).includes(' -s <скрипт>') && !pythonTestHint(main, wt).includes('-P -s'), 'до 3.11 ключа -P нет');
 });
 
 test('F30/F35: одобренные — по зависимостям из планов; зависимость от неодобренного — «не брать»', async () => {
