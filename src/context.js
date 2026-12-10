@@ -107,6 +107,8 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       if (inParts.length) L.push(`Делаются частями: ${inParts.map((x) => `${x.id} — готово ${x.parts.length} (${x.parts.join(', ')})`).join('; ')}. Следующую часть планируй с --part; всё сделано — mcfly ideas done <Iн> --change <последняя часть>; владелец ответом отказался от следующей части или просил подождать — не планируй и не закрывай сам: mcfly ideas hold <Iн> --note "<что ответил владелец>"`);
       L.push(`В списке: ${proposed.length} (ваших ${own}, команды ${proposed.length - own})`);
       L.push(`Не трогать, решение в сессии: ${named(by(['discuss', 'rejected']))}`);
+      // 0.27.0 (F77): давно решённые — в архиве; ideas add и ideas list --like проверяют повторы и по нему
+      if (d.archived?.length) L.push(`В архиве решённых (mcfly/ideas-archive.yaml): ${d.archived.length} — не читай файлы списка целиком, повтор проверяет mcfly ideas list --like, пункт — mcfly ideas show <Iн>`);
     }
     L.push(`Бэклог владельца: ${cfg.ideas.backlog || 'не задан'}`);
   }

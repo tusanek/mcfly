@@ -88,7 +88,7 @@ test('visibleIdeas: ваши первыми, needs_owner в конце груп�
 
 test('loadIdeas: испорченный YAML не бросает, saveIdeas его не затирает', () => {
   const p = paths(bareProject());
-  assert.deepEqual(loadIdeas(p), { ideas: [] });
+  assert.deepEqual(loadIdeas(p), { ideas: [], archived: [] });
   fs.writeFileSync(p.ideas, 'ideas: [oops\n');
   const data = loadIdeas(p);
   assert.deepEqual(data.ideas, []);

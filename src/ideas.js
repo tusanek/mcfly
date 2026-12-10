@@ -35,30 +35,78 @@ const ALLOWED = {
 };
 const IDEAS_FILE = 'mcfly/ideas.yaml';
 
-/** { ideas } из файла; нет файла — пустой список; ошибка YAML — пустой список и error (файл не трогаем). */
-export function loadIdeas(p) {
-  if (!exists(p.ideas)) return { ideas: [] };
+const ARCHIVE_FILE = 'mcfly/ideas-archive.yaml';
+
+/** Пункты одного файла: { ideas } или { ideas: [], error }; нет файла — пустой список. */
+function readList(file, label) {
+  if (!file || !exists(file)) return { ideas: [] };
   try {
-    const doc = YAML.parse(readText(p.ideas, '')) || {};
+    const doc = YAML.parse(readText(file, '')) || {};
     const ideas = Array.isArray(doc.ideas) ? doc.ideas : [];
     // Кривой элемент после ручной правки — ошибка файла (как у YAML), а не падение бота и прогона на x.status
     const bad = ideas.findIndex((x) => !x || typeof x !== 'object' || !/^I\d+$/.test(String(x.id)));
-    if (bad >= 0) return { ideas: [], error: `${IDEAS_FILE}: элемент ${bad + 1} без номера вида I1 (пустой или испорчен)` };
+    if (bad >= 0) return { ideas: [], error: `${label}: элемент ${bad + 1} без номера вида I1 (пустой или испорчен)` };
     return { ideas };
   } catch (e) {
-    return { ideas: [], error: `${IDEAS_FILE}: ${String(e.message || e).split('\n')[0]}` };
+    return { ideas: [], error: `${label}: ${String(e.message || e).split('\n')[0]}` };
   }
+}
+/**
+ * { ideas, archived } из файлов; нет файла — пустой список; ошибка YAML — пустые списки и error (файлы не трогаем).
+ * 0.27.0 (F77): archived — решённые пункты из mcfly/ideas-archive.yaml, только для чтения: по ним считаются номера, повторы
+ * и названия в сводках. Испорченный архив — тоже ошибка: без него номер нового пункта мог бы совпасть с архивным.
+ */
+export function loadIdeas(p) {
+  const main = readList(p.ideas, IDEAS_FILE);
+  if (main.error) return { ideas: [], archived: [], error: main.error };
+  const arch = readList(p.ideasArchive, ARCHIVE_FILE);
+  if (arch.error) return { ideas: [], archived: [], error: arch.error };
+  return { ideas: main.ideas, archived: arch.ideas };
 }
 export function saveIdeas(p, data) {
   if (data.error) throw new Error(`${IDEAS_FILE} испорчен, не перезаписываю: ${data.error}`);
   writeText(p.ideas, YAML.stringify({ ideas: data.ideas }));
 }
+/** Основной список и архив вместе — для номеров, повторов и названий (0.27.0). */
+export const allIdeas = (data) => [...(data.ideas || []), ...(data.archived || [])];
 export function nextIdeaId(data) {
-  const max = data.ideas.reduce((m, x) => Math.max(m, Number(String(x.id).replace(/^I/i, '')) || 0), 0);
+  const max = allIdeas(data).reduce((m, x) => Math.max(m, Number(String(x.id).replace(/^I/i, '')) || 0), 0);
   return `I${max + 1}`;
 }
 const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-export const findIdea = (data, id) => data.ideas.find((x) => String(x.id).toUpperCase() === String(id).toUpperCase()) || null;
+const sameId = (id) => (x) => String(x.id).toUpperCase() === String(id).toUpperCase();
+/** Пункт основного списка — его можно менять; архивный решения не меняют. */
+export const findIdea = (data, id) => data.ideas.find(sameId(id)) || null;
+/** Пункт основного списка или архива — для показа и названий (0.27.0). */
+export const findAnyIdea = (data, id) => findIdea(data, id) || (data.archived || []).find(sameId(id)) || null;
+export const isArchivedIdea = (data, id) => !findIdea(data, id) && !!(data.archived || []).find(sameId(id));
+
+/** Решённые пункты, которые архив принимает: сделанные и отклонённые. */
+const FINAL = new Set(['done', 'rejected']);
+/**
+ * 0.27.0 (F77): что уходит в архив — сделанные и отклонённые пункты, решённые (decided_at, без него — created_at)
+ * раньше, чем days дней назад. days = 0 — ничего. Списки не меняет: [пункт, …].
+ */
+export function archivable(data, days, now = new Date()) {
+  if (!(days > 0)) return [];
+  const edge = now.getTime() - days * 86_400_000;
+  return data.ideas.filter((x) => FINAL.has(x.status) && new Date(x.decided_at || x.created_at).getTime() < edge);
+}
+/**
+ * Перенести решённые пункты старше days дней в mcfly/ideas-archive.yaml. Сначала дописывается архив, потом основной список:
+ * при обрыве между записями пункт окажется в обоих файлах (findIdea берёт основной), но не пропадёт. Возвращает перенесённые.
+ */
+export function archiveIdeas(p, data, days, now = new Date()) {
+  if (data.error) throw new Error(`${IDEAS_FILE} испорчен, архив не трогаю: ${data.error}`);
+  const moved = archivable(data, days, now);
+  if (!moved.length) return [];
+  const ids = new Set(moved.map((x) => String(x.id)));
+  const archived = [...(data.archived || []).filter((x) => !ids.has(String(x.id))), ...moved];
+  writeText(p.ideasArchive, YAML.stringify({ ideas: archived }));
+  data.archived = archived; data.ideas = data.ideas.filter((x) => !ids.has(String(x.id)));
+  saveIdeas(p, data);
+  return moved;
+}
 
 /**
  * 0.23.5 (F45): похожие предложения. Точное совпадение названия ловит только повтор слово в слово, а команда пересказывает
@@ -134,7 +182,7 @@ export function formatIdea(x) {
   return lines.join('\n');
 }
 /** Похожие пункты (кроме отклонённых): в списке, взятые, спланированные, сделанные, на обсуждении. */
-export const similarIdeas = (data, title) => data.ideas.filter((x) => x.status !== 'rejected' && titleSimilar(x.title, title));
+export const similarIdeas = (data, title) => allIdeas(data).filter((x) => x.status !== 'rejected' && titleSimilar(x.title, title));
 const AUTO_SOURCES = new Set(['team', 'research']);
 
 export function addIdea(data, { title, benefit, how = '', source, ref = '', size, needsOwner = '', newArguments = '', differs = '', now = new Date(), runId = '' }) {
@@ -143,8 +191,9 @@ export function addIdea(data, { title, benefit, how = '', source, ref = '', size
   if (!IDEA_SOURCES.includes(source)) throw new Error(`Неизвестный источник "${source}". Допустимо: ${IDEA_SOURCES.join(', ')}`);
   if (!IDEA_SIZES.includes(size)) throw new Error(`Неизвестный размер "${size}". Допустимо: ${IDEA_SIZES.join(', ')}`);
   if (source === 'research' && !/^https?:\/\/\S+$/.test(String(ref))) throw new Error('Для research нужна ссылка на источник (--ref http(s)://…)');
-  const twin = data.ideas.find((x) => norm(x.title) === norm(title) && !(x.status === 'rejected' && String(newArguments).trim()));
-  if (twin) throw new Error(`Такое предложение уже есть: ${twin.id} (${IDEA_STATUS_RU[twin.status] || twin.status})`);
+  // 0.27.0 (F77): повтор ищется и в архиве — сделанный месяц назад пункт заводить заново так же нельзя
+  const twin = allIdeas(data).find((x) => norm(x.title) === norm(title) && !(x.status === 'rejected' && String(newArguments).trim()));
+  if (twin) throw new Error(`Такое предложение уже есть: ${twin.id} (${IDEA_STATUS_RU[twin.status] || twin.status}${isArchivedIdea(data, twin.id) ? ', в архиве' : ''})`);
   // Похожее заводит только команда пересказом — слова владельца (бэклог, заметка, кнопки бота) не останавливаем
   if (AUTO_SOURCES.has(source) && !String(differs).trim()) {
     const like = similarIdeas(data, title).slice(0, 3);
