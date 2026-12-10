@@ -38,6 +38,12 @@ test('F37: лимит прогона передаётся хуку через о
   assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).MCFLY_MAX_CHANGES, undefined);
 });
 
+test('F14: потолок одной команды в прогоне — 30 минут, свой у владельца сохраняется', () => {
+  assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).BASH_MAX_TIMEOUT_MS, '1800000');
+  assert.equal(runEnv({ PATH: '/bin', BASH_MAX_TIMEOUT_MS: '3600000' }, { id: 'x', projectDir: '/p' }).BASH_MAX_TIMEOUT_MS, '3600000');
+  assert.equal(runEnv({ PATH: '/bin' }, { id: 'x', projectDir: '/p' }).CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1', 'фон по-прежнему выключен');
+});
+
 test('F19/F34: подсказка тестов Python из worktree — только в Python-проекте', async () => {
   const { pythonTestHint } = await import('../src/worktree.js');
   const main = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-py-')); const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'mcfly-wt-'));
