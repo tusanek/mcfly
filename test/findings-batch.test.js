@@ -47,6 +47,11 @@ test('F19/F34: подсказка тестов Python из worktree — толь
   const h = pythonTestHint(main, wt);
   assert.ok(h.includes(`env -C ${wt} PYTHONPATH=${path.join(wt, 'src')} ${path.join(main, '.venv', 'bin', 'python')} -m pytest`), h);
   assert.match(h, /падение здесь — падение кода копии/, 'F43: падение в копии — не окружение');
+  // F78: свой скрипт — с PYTHONPATH на копию и -P -s, а не -I (он отключает PYTHONPATH)
+  assert.ok(h.includes(`PYTHONPATH=${path.join(wt, 'src')} ${path.join(main, '.venv', 'bin', 'python')} -P -s <скрипт>`), h);
+  assert.match(h, /-I здесь не годится/);
+  fs.writeFileSync(path.join(main, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\nversion = 3.10.12\n');
+  assert.ok(pythonTestHint(main, wt).includes(' -s <скрипт>') && !pythonTestHint(main, wt).includes('-P -s'), 'до 3.11 ключа -P нет');
 });
 
 test('F30/F35: одобренные — по зависимостям из планов; зависимость от неодобренного — «не брать»', async () => {
