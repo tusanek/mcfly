@@ -19,7 +19,7 @@ import { pullAnswers, errorLine, spawnDayRun } from './pull.js';
 import { createTelegram } from './telegram.js';
 import { ensureVpn } from './vpn.js';
 import { STATUS_RU, plainWords, reportSections, humanItems, approvalCovered, isNone, nextRunText, progressWords, summaryKeyboard, changeTitle, planLabels } from './summary.js';
-import { ideasBrief, loadIdeas, saveIdeas, syncDoneIdeas } from './ideas.js';
+import { ideasBrief, loadIdeas, saveIdeas, syncDoneIdeas, archiveIdeas } from './ideas.js';
 import { enqueueNotice } from './notices.js';
 import { tickGoals } from './goals.js';
 import { pendingFindings } from './findings.js';
@@ -104,7 +104,7 @@ export function recordRun(p, record) {
 }
 
 /** Служебные файлы команды, которые runner коммитит сам после прогона: журнал, метрики, вопросы, ответы и каталоги прогонов. */
-const STATE_PATHS = ['mcfly/progress.md', 'mcfly/metrics.jsonl', 'mcfly/questions.yaml', 'mcfly/answers.md', 'mcfly/ideas.yaml', 'mcfly/findings.yaml', 'mcfly/runs', 'mcfly/shifts'];
+const STATE_PATHS = ['mcfly/progress.md', 'mcfly/metrics.jsonl', 'mcfly/questions.yaml', 'mcfly/answers.md', 'mcfly/ideas.yaml', 'mcfly/ideas-archive.yaml', 'mcfly/findings.yaml', 'mcfly/runs', 'mcfly/shifts'];
 const RAW_LOG = ':(exclude)mcfly/runs/*/stdout.log'; // сырой вывод claude не коммитится, даже если в .gitignore нет строки
 /** Метаданные одобрения изменений (.openspec.yaml), изменённые runner'ом (авто-одобрение по сроку, ответы из Telegram) или человеком. */
 const approvalMeta = (projectDir) => changedTrackedFiles(projectDir).filter((f) => /^openspec\/changes\/[^/]+\/\.openspec\.yaml$/.test(f));
@@ -123,6 +123,8 @@ export function finishIdeas(p, cfg, info = {}) {
     // 0.11.0: сделанный пункт бэклога владельца отмечается в mcfly/goals.md (info.goals — тексты отмеченных пунктов)
     info.goals = tickGoals(p, d.ideas.filter((x) => x.status === 'done' && x.source === 'owner-backlog' && !x.goal_checked));
     if (done.length || info.goals.length || JSON.stringify(d.ideas) !== before) saveIdeas(p, d);
+    // 0.27.0 (F77): решённые пункты старше ideas.archive_days — в mcfly/ideas-archive.yaml, список не растёт без конца
+    try { info.archived = archiveIdeas(p, d, cfg.ideas.archive_days ?? 0).length; } catch { info.archived = 0; }
     return done;
   } catch { return []; } // список — не повод терять коммит и итог прогона
 }

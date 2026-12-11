@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -22,6 +22,7 @@ import * as schedule from './schedule.js';
 import { init } from './init.js';
 import { doctor } from './doctor.js';
 import { MCFLY_ROOT } from './prompt.js';
+import { plural } from './speech.js';
 import { exists, fmtShort, fmtLocal, readText, writeText, appendText, pad2 } from './util.js';
 
 /**
@@ -107,7 +108,7 @@ export async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: {
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
-    change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' } } });
+    change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' }, archived: { type: 'boolean' }, days: { type: 'string' } } });
   const [cmd, sub, ...rest] = positionals;
   const givenDir = path.resolve(values.project || process.env.MCFLY_PROJECT_DIR || process.cwd());
   // init — в указанном каталоге, shift — сам различает сессию и основное дерево; остальные — в основном дереве проекта
@@ -216,28 +217,33 @@ export async function main(argv) {
         if (unknown.length) { console.error(`Неизвестное состояние: ${unknown.join(', ')}. Допустимо: ${ideaStatusHint()}; можно подписью из списка или new (новые)`); return 1; }
         // 0.26.3: held — возвращённые владельцу (взятые с held_at); «взято» без held их тоже показывает
         const held = words.some(isHeldWord); const statuses = words.filter((x) => !isHeldWord(x)).map(ideaStatusOf);
-        const byStatus = data.ideas.filter((i) => !words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at));
+        // 0.27.0 (F77): --like и --archived ищут и в архиве решённых пунктов — проверка на повтор видит сделанное давно
+        const pool = values.like || values.archived ? allIdeas(data) : data.ideas;
+        const byStatus = pool.filter((i) => !words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at));
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
         // 0.26.5 (F13, F70): --like находит пункты и по одному общему слову — длинный запрос даёт много строк, показываем самые близкие;
         // 0.26.13: при пяти и больше близких пункты с одним общим словом не показываются
         const { shown, hidden } = values.like ? likeShown(likeScored(byStatus, values.like), values.like) : { shown: byStatus, hidden: 0 };
         for (const x of shown) {
-          const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
+          const st = (x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status) + (isArchivedIdea(data, x.id) ? ', в архиве' : '');
           if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
           log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
         if (hidden) log(`…и ещё ${hidden} с меньшим числом общих слов — уточните запрос`);
         // 0.26.21 (F75): пустой вывод не отличался от сбоя — роль не знала, прошла ли проверка на повтор
         if (values.like && !shown.length) log(`По названиям ничего похожего на «${values.like}» — поиск идёт только по названиям пунктов`);
+        // 0.27.0: без --like решённые пункты старше ideas.archive_days — в архиве; подсказка, если их искали
+        const asksFinal = !words.length || statuses.some((s) => s === 'done' || s === 'rejected');
+        if (!values.like && !values.archived && asksFinal && data.archived?.length) log(`В архиве ещё ${data.archived.length} ${plural(data.archived.length, ['решённый пункт', 'решённых пункта', 'решённых пунктов'])}: mcfly ideas list --archived`);
         return 0;
       }
       if (sub === 'show') {
         // 0.26.6 (F72): один или несколько пунктов по номеру — все поля
         const ids = [...new Set(String(rest[0] || '').split(',').map((x) => x.trim()).filter(Boolean))];
         if (!ids.length) { console.error('Нужен номер: mcfly ideas show <Iн,…>'); return 1; }
-        const miss = ids.filter((id) => !findIdea(data, id));
+        const miss = ids.filter((id) => !findAnyIdea(data, id));
         if (miss.length) { console.error(`${miss.join(', ')}: такого предложения нет`); return 1; }
-        log(ids.map((id) => formatIdea(findIdea(data, id))).join('\n\n')); return 0;
+        log(ids.map((id) => formatIdea(findAnyIdea(data, id)) + (isArchivedIdea(data, id) ? '\n  В архиве: mcfly/ideas-archive.yaml' : '')).join('\n\n')); return 0;
       }
       if (sub === 'add') {
         try {
@@ -282,7 +288,16 @@ export async function main(argv) {
         if (!r.idea || r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
         saveIdeas(p, data); log(`${r.idea.id}: возвращён владельцу — в сводке кнопки «всё равно делать» и «закрыть без работы»; в прогоне не планируйте`); return 0;
       }
-      console.error('mcfly ideas list | show | add | set | done | first | hold'); return 1;
+      if (sub === 'archive') {
+        // 0.27.0 (F77): решённые пункты старше N дней — в mcfly/ideas-archive.yaml; прогон делает это сам по ideas.archive_days
+        const days = values.days != null ? Number(values.days) : cfg.ideas.archive_days;
+        if (!(Number.isInteger(days) && days >= 1)) { console.error('Нужно число дней от 1: mcfly ideas archive --days 14 (или ideas.archive_days в mcfly/config.yaml)'); return 1; }
+        if (values['dry-run']) { const m = archivable(data, days, now); log(m.length ? `Ушло бы в архив: ${m.length} (решены раньше, чем ${days} дн. назад): ${m.map((x) => x.id).join(', ')}` : `Решённых пунктов старше ${days} дн. нет`); return 0; }
+        const moved = archiveIdeas(p, data, days, now);
+        log(moved.length ? `В архив (mcfly/ideas-archive.yaml): ${moved.length}; в списке осталось ${data.ideas.length}, в архиве ${data.archived.length}` : `Решённых пунктов старше ${days} дн. нет — список не изменён`);
+        return 0;
+      }
+      console.error('mcfly ideas list | show | add | set | done | first | hold | archive'); return 1;
     }
     case 'question': {
       const data = loadQuestions(p);

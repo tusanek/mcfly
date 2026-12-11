@@ -4,7 +4,7 @@ import { readText, fmtShort, fmtDay, fmtDuration, truncate, pad2 } from './util.
 import { readMetrics, aggregate, formatEvents, runStats } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
 import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, pausedUntil, proposalExcerpt, approvalDeadline, isAutoApprovable, condenseNote, proposalSamples, archivedSince } from './approvals.js';
-import { loadIdeas, ideasBrief } from './ideas.js';
+import { loadIdeas, ideasBrief, allIdeas } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
 import { createTelegram, chunk } from './telegram.js';
@@ -182,7 +182,7 @@ export function textNeeds(items, { cfg, records, changes, ideaList, after }) {
 export function reportNeeds(p, cfg, rep) {
   if (!rep) return [];
   const after = rep.record ? runEnd(rep.record) : new Date(fs.statSync(path.join(p.runs, rep.id, 'summary.md')).mtimeMs);
-  return textNeeds(humanItems(rep.sec), { cfg, records: readMetrics(p), changes: listChanges(p.openspecChanges), ideaList: loadIdeas(p).ideas, after });
+  return textNeeds(humanItems(rep.sec), { cfg, records: readMetrics(p), changes: listChanges(p.openspecChanges), ideaList: allIdeas(loadIdeas(p)), after });
 }
 /** Разбивает HTML по строкам на куски не длиннее max, не разрывая <blockquote>; кусок длиннее max — простым текстом. */
 export function splitHtml(html, max = TG_MAX) {
@@ -227,7 +227,7 @@ export function changeTitle(p, c, esc = (t) => t, { short = false } = {}) {
     return esc(first ? `«${truncate(first, short ? 50 : 80)}»` : c.name);
   }
   if (short) return esc(id);
-  const x = loadIdeas(p).ideas.find((i) => String(i.id) === String(id));
+  const x = allIdeas(loadIdeas(p)).find((i) => String(i.id) === String(id)); // 0.27.0: и из архива
   return x ? `${esc(id)} «${esc(truncate(String(x.title || ''), 80))}»` : esc(id);
 }
 /**
@@ -285,7 +285,7 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
   const nightText = nightNew ? readText(nightNew.path, '') : '';
   const laterRuns = [...runs.filter((r) => !['missed', 'locked'].includes(r.status)).map((r) => ({ id: r.id, at: new Date(r.started_at) })), ...(cur?.id ? [{ id: cur.id, at: cur.since }] : [])];
   const nightCurrent = nightNew && !laterRuns.some((r) => r.at > shiftTime(nightNew) && !nightText.includes(String(r.id))) ? nightNew : null;
-  const ideaList = loadIdeas(p).ideas;
+  const ideaList = allIdeas(loadIdeas(p)); // 0.27.0 (F77): с архивом — названия и решения по старым пунктам
 
   // 1. Что нужно от человека — первым и с номерами.
   const need = [];
@@ -395,7 +395,7 @@ export function techTail(p, cfg, { since = null } = {}) {
     const note = r.status === 'error' ? `: ${truncate(String(r.note || r.error || '').split('; ')[0], 120)}` : '';
     L.push(`${r.id || r.slot || hhmm(new Date(r.started_at))}: ${r.status}${note}${runStats(r)}${r.duration_ms ? `, ${fmtDuration(r.duration_ms)}` : ''}${r.attempts > 1 ? `, попыток ${r.attempts}` : ''}`);
   }
-  const ideaList = loadIdeas(p).ideas;
+  const ideaList = allIdeas(loadIdeas(p)); // 0.27.0 (F77): с архивом — названия и решения по старым пунктам
   const period = aggregate(records, { since }); const total = aggregate(records);
   // 0.7.8: число предложений — по списку (mcfly/ideas.yaml), а не по событиям ideas_added, которые агенты записывают сами и забывают
   if (cfg.ideas?.enabled) {

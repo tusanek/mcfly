@@ -3,7 +3,7 @@ import { readText, pad2, truncate, fmtDuration, fmtShort } from './util.js';
 import { readMetrics, aggregate } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
 import { listChanges, pendingApprovals, approvedWithWork, archivedSince, proposalSamples, proposalExcerpt } from './approvals.js';
-import { loadIdeas } from './ideas.js';
+import { loadIdeas, allIdeas } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
 import { createTelegram } from './telegram.js';
@@ -98,7 +98,7 @@ export function weeklyData(p, cfg, { now = new Date(), since = new Date(now.getT
   const week = measured.filter((r) => new Date(r.started_at) > since).map((r) => Number(r.usage.seven_day));
   const usage = last ? { now: Number(last.usage.seven_day), at: new Date(last.ended_at || last.started_at), peak: week.length ? Math.max(...week) : null, quotaStops: stats.quota || 0 } : null;
 
-  const items = closedItems(p, archived, loadIdeas(p).ideas);
+  const items = closedItems(p, archived, allIdeas(loadIdeas(p))); // 0.27.0: названия и архивных пунктов
   const features = items.filter((x) => x.notable);
 
   const L = [`📅 <b>${escHtml(cfg.project)}</b> · итоги недели ${dm(since)}–${dm(now)}`, ''];
