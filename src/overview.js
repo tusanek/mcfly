@@ -320,7 +320,7 @@ function ideaLines(x) {
   ];
 }
 const ideasPage = (data, cfg, page) => {
-  const all = visibleIdeas(data, Number.MAX_SAFE_INTEGER);
+  const all = visibleIdeas(data, Number.MAX_SAFE_INTEGER, cfg); // 0.28.0: без тем на паузе
   const from = (Math.max(1, page) - 1) * cfg.ideas.show;
   return { ...all, shown: all.proposed.slice(from, from + cfg.ideas.show), more: Math.max(0, all.proposed.length - from - cfg.ideas.show) };
 };

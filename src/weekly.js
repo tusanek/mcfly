@@ -3,7 +3,7 @@ import { readText, pad2, truncate, fmtDuration, fmtShort } from './util.js';
 import { readMetrics, aggregate } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
 import { listChanges, pendingApprovals, approvedWithWork, archivedSince, proposalSamples, proposalExcerpt } from './approvals.js';
-import { loadIdeas, allIdeas } from './ideas.js';
+import { loadIdeas, allIdeas, openIdeas } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
 import { createTelegram } from './telegram.js';
@@ -91,7 +91,7 @@ export function weeklyData(p, cfg, { now = new Date(), since = new Date(now.getT
 
   const questions = openQuestions(loadQuestions(p)).map((q) => ({ id: String(q.id), text: String(q.text || '') }));
   const pending = pendingApprovals(changes).length;
-  const proposed = cfg.ideas?.enabled ? loadIdeas(p).ideas.filter((x) => x.status === 'proposed').length : 0;
+  const proposed = cfg.ideas?.enabled ? openIdeas(loadIdeas(p), cfg).length : 0; // 0.28.0: без тем на паузе
 
   const measured = records.filter((r) => r.type === 'run' && r.usage && r.usage.seven_day != null);
   const last = measured.at(-1);

@@ -81,6 +81,33 @@ export const findIdea = (data, id) => data.ideas.find(sameId(id)) || null;
 export const findAnyIdea = (data, id) => findIdea(data, id) || (data.archived || []).find(sameId(id)) || null;
 export const isArchivedIdea = (data, id) => !findIdea(data, id) && !!(data.archived || []).find(sameId(id));
 
+/**
+ * 0.28.0: темы на паузе — ideas.paused в config.yaml: { ключ: причина словами владельца }. Пункт «в списке» с пометкой
+ * paused: <ключ> не показывается, не считается и не планируется, пока ключ есть в настройке; убрали ключ — пункт снова в списке.
+ */
+export const pausedTopics = (cfg) => (cfg?.ideas?.paused && typeof cfg.ideas.paused === 'object' && !Array.isArray(cfg.ideas.paused) ? cfg.ideas.paused : {});
+export const isPaused = (x, cfg) => x.status === 'proposed' && !!x.paused && Object.hasOwn(pausedTopics(cfg), x.paused);
+/** Пункты «в списке», которые видит владелец: без тем на паузе. */
+export const openIdeas = (data, cfg) => data.ideas.filter((x) => x.status === 'proposed' && !isPaused(x, cfg));
+/** Поставить пункты «в списке» на паузу темы topic (ключ из ideas.paused): { done: [пункт], error }; ошибка в одном — не меняется ничего. */
+export function pauseIdeas(data, cfg, topic, ids) {
+  if (!Object.hasOwn(pausedTopics(cfg), topic)) return { done: [], error: `темы «${topic}» нет в ideas.paused (mcfly/config.yaml)${Object.keys(pausedTopics(cfg)).length ? `; есть: ${Object.keys(pausedTopics(cfg)).join(', ')}` : ''}` };
+  if (!ids.length) return { done: [], error: 'нужны номера пунктов: I1,I2' };
+  for (const id of ids) {
+    const x = findIdea(data, id);
+    if (!x) return { done: [], error: `${id}: такого предложения нет${isArchivedIdea(data, id) ? ' (в архиве)' : ''}` };
+    if (x.status !== 'proposed') return { done: [], error: `${id}: на паузу ставится пункт «в списке» (сейчас: ${IDEA_STATUS_RU[x.status] || x.status})` };
+  }
+  const done = ids.map((id) => findIdea(data, id));
+  for (const x of done) x.paused = topic;
+  return { done, error: null };
+}
+/** Снять пометку паузы: по номерам или со всех пунктов темы. Возвращает пункты, с которых снято. */
+export function unpauseIdeas(data, { topic = '', ids = [] }) {
+  const done = data.ideas.filter((x) => x.paused && (ids.length ? ids.some((id) => sameId(id)(x)) : x.paused === topic));
+  for (const x of done) delete x.paused;
+  return done;
+}
 /** Решённые пункты, которые архив принимает: сделанные и отклонённые. */
 const FINAL = new Set(['done', 'rejected']);
 /**
@@ -170,7 +197,7 @@ export function likeShown(scored, query = '') {
   const shown = pool.slice(0, LIKE_SHOW).map(([x]) => x);
   return { shown, hidden: scored.length - shown.length };
 }
-const SHOW_LABELS = { benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
+const SHOW_LABELS = { paused: 'На паузе (тема)', benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
 /** 0.26.6 (F72): все поля одного пункта для `ideas show` — роли читали ideas.yaml руками. Пустые поля не выводятся. */
 export function formatIdea(x) {
   const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
@@ -193,11 +220,11 @@ export function addIdea(data, { title, benefit, how = '', source, ref = '', size
   if (source === 'research' && !/^https?:\/\/\S+$/.test(String(ref))) throw new Error('Для research нужна ссылка на источник (--ref http(s)://…)');
   // 0.27.0 (F77): повтор ищется и в архиве — сделанный месяц назад пункт заводить заново так же нельзя
   const twin = allIdeas(data).find((x) => norm(x.title) === norm(title) && !(x.status === 'rejected' && String(newArguments).trim()));
-  if (twin) throw new Error(`Такое предложение уже есть: ${twin.id} (${IDEA_STATUS_RU[twin.status] || twin.status}${isArchivedIdea(data, twin.id) ? ', в архиве' : ''})`);
+  if (twin) throw new Error(`Такое предложение уже есть: ${twin.id} (${IDEA_STATUS_RU[twin.status] || twin.status}${twin.paused && twin.status === 'proposed' ? ', на паузе' : ''}${isArchivedIdea(data, twin.id) ? ', в архиве' : ''})`);
   // Похожее заводит только команда пересказом — слова владельца (бэклог, заметка, кнопки бота) не останавливаем
   if (AUTO_SOURCES.has(source) && !String(differs).trim()) {
     const like = similarIdeas(data, title).slice(0, 3);
-    if (like.length) throw new Error(`Похоже на уже заведённое: ${like.map((x) => `${x.id} «${x.title}» (${IDEA_STATUS_RU[x.status] || x.status})`).join('; ')}. Не заводи его заново. Если это другое — повтори с --differs "чем отличается от ${like[0].id}".`);
+    if (like.length) throw new Error(`Похоже на уже заведённое: ${like.map((x) => `${x.id} «${x.title}» (${IDEA_STATUS_RU[x.status] || x.status}${x.paused && x.status === 'proposed' ? ', на паузе' : ''})`).join('; ')}. Не заводи его заново. Если это другое — повтори с --differs "чем отличается от ${like[0].id}".`);
   }
   const idea = {
     id: nextIdeaId(data), title: String(title).trim(), benefit: String(benefit).trim(), how, source, ref, size,
@@ -217,6 +244,7 @@ export function transitionIdea(data, id, to, { actor, note = '', change = '', no
   if (!(ALLOWED[actor]?.[idea.status] || []).includes(to)) return { idea, error: `нельзя: ${IDEA_STATUS_RU[idea.status] || idea.status} → ${IDEA_STATUS_RU[to] || to}` };
   if (to === 'planned' && !/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   Object.assign(idea, { status: to, decided_at: now.toISOString() }); clearHold(idea);
+  delete idea.paused; // 0.28.0: решённый пункт уже не на паузе
   if (to === 'planned') idea.change = change;
   if (to === 'discuss' && note) idea.discuss_note = note;
   if (to === 'rejected' && note) idea.reject_note = note;
@@ -227,8 +255,8 @@ const OWNER = new Set(['owner-backlog', 'owner-note']);
 const rank = (x) => [OWNER.has(x.source) ? 0 : 1, x.needs_owner ? 1 : 0, IDEA_SIZES.indexOf(x.size), Number(String(x.id).slice(1)) || 0];
 const byRank = (a, b) => { const ra = rank(a); const rb = rank(b); for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i]; return 0; };
 /** Что показать на экране «Предложения»: взятые и спланированные, лучшие show из списка, остаток и число отложенных. */
-export function visibleIdeas(data, show) {
-  const proposed = data.ideas.filter((x) => x.status === 'proposed').sort(byRank);
+export function visibleIdeas(data, show, cfg = null) {
+  const proposed = openIdeas(data, cfg).sort(byRank); // 0.28.0: темы на паузе не показываются
   return {
     active: data.ideas.filter((x) => x.status === 'taken' || x.status === 'planned'), // возвращённые владельцу (held_at) — тоже, со своей строкой
     proposed: proposed.slice(0, show), more: Math.max(0, proposed.length - show),
@@ -327,7 +355,7 @@ export function unholdIdea(data, id) {
 export function ideasBrief(p, cfg) {
   if (!cfg.ideas?.enabled) return null;
   const data = loadIdeas(p); if (data.error) return null;
-  const proposed = data.ideas.filter((x) => x.status === 'proposed');
+  const proposed = openIdeas(data, cfg); // 0.28.0: без тем на паузе
   // 0.24.0: возвращённые владельцу (held) — не работа команды: следующий прогон ради них не запускается
   const taken = data.ideas.filter((x) => x.status === 'taken');
   return { taken: taken.filter((x) => !x.held_at).map((x) => x.id), held: taken.filter((x) => x.held_at).map((x) => x.id), proposed: proposed.length, owner: proposed.filter((x) => OWNER.has(x.source)).length };

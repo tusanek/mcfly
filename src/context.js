@@ -7,7 +7,7 @@ import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
 import { oversizeSpecs, loadDeclinedCondense } from './specs.js';
-import { loadIdeas, takenInOrder, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, takenInOrder, syncDoneIdeas, openIdeas, isPaused, pausedTopics } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
 
 export function isMcflyProject(p) { return exists(p.config); }
@@ -88,7 +88,7 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     L.push('', 'Предложения (mcfly/ideas.yaml):');
     if (d.error) L.push(`⚠️ ${d.error} — список не прочитан, mcfly ideas add не сработает; сообщи в отчёте`);
     else {
-      const proposed = by(['proposed']); const own = proposed.filter((x) => x.source === 'owner-backlog' || x.source === 'owner-note').length;
+      const proposed = openIdeas(d, cfg); const own = proposed.filter((x) => x.source === 'owner-backlog' || x.source === 'owner-note').length;
       // 0.10.0: жалобы владельца «неудобно: …» — раньше остальных взятых
       // 0.16.0: поднятые владельцем «⬆ Вперёд» — раньше всех; размер нужен для быстрого пути (ideas.fast_sizes)
       const taken = takenInOrder(d);
@@ -106,6 +106,9 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       const inParts = taken.filter((x) => x.parts?.length);
       if (inParts.length) L.push(`Делаются частями: ${inParts.map((x) => `${x.id} — готово ${x.parts.length} (${x.parts.join(', ')})`).join('; ')}. Следующую часть планируй с --part; всё сделано — mcfly ideas done <Iн> --change <последняя часть>; владелец ответом отказался от следующей части или просил подождать — не планируй и не закрывай сам: mcfly ideas hold <Iн> --note "<что ответил владелец>"`);
       L.push(`В списке: ${proposed.length} (ваших ${own}, команды ${proposed.length - own})`);
+      // 0.28.0: темы на паузе — пункты не показываются владельцу и не планируются; новые по теме не заводятся (шаг 5a)
+      const topics = Object.entries(pausedTopics(cfg));
+      if (topics.length) { const n = d.ideas.filter((x) => isPaused(x, cfg)).length; L.push(`Темы на паузе (ideas.paused, решение владельца): ${topics.map(([k, v]) => `${k} — ${short(v)}`).join('; ')}${n ? `; пунктов на паузе: ${n} — не планировать, не дублировать` : ''}`); }
       L.push(`Не трогать, решение в сессии: ${named(by(['discuss', 'rejected']))}`);
       // 0.27.0 (F77): давно решённые — в архиве; ideas add и ideas list --like проверяют повторы и по нему
       if (d.archived?.length) L.push(`В архиве решённых (mcfly/ideas-archive.yaml): ${d.archived.length} — не читай файлы списка целиком, повтор проверяет mcfly ideas list --like, пункт — mcfly ideas show <Iн>`);

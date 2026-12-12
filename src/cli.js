@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -57,7 +57,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   context                                         контекст состояния для агентов
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
-  ideas list [--status <с,…>] [--short] [--like <название>]   список предложений; --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
+  ideas list [--status <с,…>] [--short] [--like <название>] [--paused]   список предложений (--paused — только пункты тем на паузе); --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
             (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, при равенстве новые выше, первые 20; при пяти и больше пунктах с двумя общими словами пункты с одним не показываются, иначе — не больше 5 таких)
   ideas show <Iн,…>                               все поля пункта по номеру (--like Iн тоже находит пункт по номеру)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
@@ -67,6 +67,8 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas done <Iн,…> --change <имя>                закрыть взятый пункт по изменению из архива (можно в прогоне)
   ideas first <Iн>                                взятый пункт — первым в очереди на план (в прогоне запрещено)
   ideas hold <Iн> --note <почему>                 вернуть владельцу взятый пункт без плана: проблемы нет, упёрся в отложенное, дубль (можно в прогоне)
+  ideas pause <тема> <Iн,…>                       пункты «в списке» — на паузу темы из ideas.paused: не показываются и не планируются (в прогоне запрещено)
+  ideas unpause <Iн,…> | --topic <тема>           снять пометку паузы (убрать тему из ideas.paused — то же для всех её пунктов)
   question list | question expire
   approval request <изменение> [--category <c>] [--priority <n>] [--idea <Iн,…>] [--followup <родитель>] [--part]
                                                   --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ)
@@ -108,7 +110,7 @@ export async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: {
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
-    change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' }, archived: { type: 'boolean' }, days: { type: 'string' } } });
+    change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' }, archived: { type: 'boolean' }, days: { type: 'string' }, paused: { type: 'boolean' }, topic: { type: 'string' } } });
   const [cmd, sub, ...rest] = positionals;
   const givenDir = path.resolve(values.project || process.env.MCFLY_PROJECT_DIR || process.cwd());
   // init — в указанном каталоге, shift — сам различает сессию и основное дерево; остальные — в основном дереве проекта
@@ -219,13 +221,14 @@ export async function main(argv) {
         const held = words.some(isHeldWord); const statuses = words.filter((x) => !isHeldWord(x)).map(ideaStatusOf);
         // 0.27.0 (F77): --like и --archived ищут и в архиве решённых пунктов — проверка на повтор видит сделанное давно
         const pool = values.like || values.archived ? allIdeas(data) : data.ideas;
-        const byStatus = pool.filter((i) => !words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at));
+        // 0.28.0: пункты тем на паузе — только с --paused (одни они) и в поиске --like (чтобы не завести повтор)
+        const byStatus = pool.filter((i) => (values.paused ? isPaused(i, cfg) : values.like || !isPaused(i, cfg)) && (!words.length || statuses.includes(i.status) || (held && i.status === 'taken' && i.held_at)));
         // 0.23.13 (F53, F57, F61): --like — по словам запроса, а не сравнением двух полных названий
         // 0.26.5 (F13, F70): --like находит пункты и по одному общему слову — длинный запрос даёт много строк, показываем самые близкие;
         // 0.26.13: при пяти и больше близких пункты с одним общим словом не показываются
         const { shown, hidden } = values.like ? likeShown(likeScored(byStatus, values.like), values.like) : { shown: byStatus, hidden: 0 };
         for (const x of shown) {
-          const st = (x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status) + (isArchivedIdea(data, x.id) ? ', в архиве' : '');
+          const st = (x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status) + (isPaused(x, cfg) ? `, на паузе: ${x.paused}` : '') + (isArchivedIdea(data, x.id) ? ', в архиве' : '');
           if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
           log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
@@ -234,6 +237,8 @@ export async function main(argv) {
         if (values.like && !shown.length) log(`По названиям ничего похожего на «${values.like}» — поиск идёт только по названиям пунктов`);
         // 0.27.0: без --like решённые пункты старше ideas.archive_days — в архиве; подсказка, если их искали
         const asksFinal = !words.length || statuses.some((s) => s === 'done' || s === 'rejected');
+        const pausedN = data.ideas.filter((i) => isPaused(i, cfg)).length;
+        if (!values.like && !values.paused && pausedN && (!words.length || statuses.includes('proposed'))) log(`На паузе по темам владельца (ideas.paused): ${pausedN} — mcfly ideas list --paused`);
         if (!values.like && !values.archived && asksFinal && data.archived?.length) log(`В архиве ещё ${data.archived.length} ${plural(data.archived.length, ['решённый пункт', 'решённых пункта', 'решённых пунктов'])}: mcfly ideas list --archived`);
         return 0;
       }
@@ -297,7 +302,21 @@ export async function main(argv) {
         log(moved.length ? `В архив (mcfly/ideas-archive.yaml): ${moved.length}; в списке осталось ${data.ideas.length}, в архиве ${data.archived.length}` : `Решённых пунктов старше ${days} дн. нет — список не изменён`);
         return 0;
       }
-      console.error('mcfly ideas list | show | add | set | done | first | hold | archive'); return 1;
+      if (sub === 'pause' || sub === 'unpause') {
+        // 0.28.0: пауза темы — решение владельца: в прогоне команды запрещено
+        if (runIdEnv) { console.error('Темы на паузу ставит владелец: в прогоне команды ideas pause и unpause запрещены'); return 1; }
+        const ids = [...new Set(rest.slice(sub === 'pause' ? 1 : 0).join(',').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
+        if (sub === 'pause') {
+          const r = pauseIdeas(data, cfg, String(rest[0] || ''), ids);
+          if (r.error) { console.error(`${r.error}. Пример: mcfly ideas pause <тема> I12,I15`); return 1; }
+          saveIdeas(p, data); log(`На паузе «${rest[0]}»: ${r.done.map((x) => x.id).join(', ')} — не показываются и не планируются, пока тема есть в ideas.paused`); return 0;
+        }
+        if (!ids.length && !values.topic) { console.error('Что снять: mcfly ideas unpause I12,I15 или mcfly ideas unpause --topic <тема>'); return 1; }
+        const done = unpauseIdeas(data, { topic: values.topic || '', ids });
+        if (!done.length) { log('Пунктов с такой пометкой нет — список не изменён'); return 0; }
+        saveIdeas(p, data); log(`Пауза снята: ${done.map((x) => x.id).join(', ')}`); return 0;
+      }
+      console.error('mcfly ideas list | show | add | set | done | first | hold | archive | pause | unpause'); return 1;
     }
     case 'question': {
       const data = loadQuestions(p);
