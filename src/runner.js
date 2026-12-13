@@ -7,7 +7,7 @@ import { rememberDeclinedCondense } from './specs.js';
 import { loadConfig, autoDefault, maxChanges } from './config.js';
 import { loadEnv } from './env.js';
 import { matchSlot, parseSlot } from './window.js';
-import { buildClaudeArgs, runProcess, parseResult, cleanEnv, summarizeEvent, maskSecrets, permissionDenial, apiRetryWatch, rateLimitInfo } from './claude.js';
+import { buildClaudeArgs, runProcess, parseResult, cleanEnv, summarizeEvent, maskSecrets, permissionDenial, denialTracker, denialsSection, apiRetryWatch, rateLimitInfo } from './claude.js';
 import { chainDecision } from './chain.js';
 import { buildContext } from './context.js';
 import { buildLeadPrompt, MCFLY_ROOT } from './prompt.js';
@@ -418,9 +418,10 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const eventsStream = fs.createWriteStream(path.join(runDir, 'events.log'));
     const event = (s) => eventsStream.write(`${fmtLocal(new Date())} ${s}\n`);
     let denials = 0; // отказы разрешений субагентам и лиду: иначе о них узнаём только из отчёта
+    const denied = denialTracker(); // 0.28.2: кто, какая команда, причина — в отчёт прогона
     let watch = null; // сторож зависания на повторах API — свой на каждую попытку
     let usage = null; // доли лимитов подписки из последнего rate_limit_event
-    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; const s = summarizeEvent(line); if (s) event(s); });
+    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; denied.line(line); const s = summarizeEvent(line); if (s) event(s); });
     const stderrLines = lineSplitter((line) => event(`⚠ ${maskSecrets(line).trim().slice(0, 300)}`));
     const started = new Date();
     if (!trusted) { event(`⚠ ${UNTRUSTED_COMMANDS}`); log(`⚠ ${UNTRUSTED_COMMANDS}`); }
@@ -468,6 +469,10 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     { const n = standStopAll({ logsDir: p.logs }); if (n) event(`🧹 стенд${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
     logStream.end(); eventsStream.end();
     const fallback = writeFallbackSummary({ projectDir, runDir, id, started, resultText: parsed.resultText || parsed.errorText });
+    // 0.28.2: отказы разрешений — в отчёт прогона от mcfly: субагент мог промолчать о них в ответе лиду
+    const deniedList = denied.list();
+    if (deniedList.length) { try { fs.appendFileSync(path.join(runDir, 'summary.md'), denialsSection(deniedList)); } catch {} }
+    if (deniedList.length > denials) denials = deniedList.length;
     const validate = runOpenspecValidate(projectDir, { paused: pausedNames(p) });
     fs.writeFileSync(path.join(runDir, 'validate.json'), JSON.stringify(validate, null, 2));
     // Служебные файлы (журнал, метрики, каталоги прогонов, метаданные одобрений) runner коммитит сам — это не забытая работа.
@@ -477,7 +482,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const record = {
       id, mode, slot, started_at: started.toISOString(), ended_at: new Date().toISOString(), status: parsed.status, attempts, duration_ms: Date.now() - started.getTime(), exit_code: result.exitCode,
       cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
-      note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
+      note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}${deniedList.length ? ` (${deniedList.slice(0, 3).map((d) => `${d.role}: ${truncate(d.command, 60)}`).join(', ')})` : ''}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
         dirty ? `незакоммиченных файлов: ${dirty}` : '', unfinished.length ? `незакоммиченная работа в worktree: ${unfinished.map(describeWorktree).join(', ')}` : ''].filter(Boolean).join('; '),
     };
     // 0.16.1: план, изменённый в прогоне после быстрого одобрения, — на одобрение владельца (до решения о цепочке и до итога)

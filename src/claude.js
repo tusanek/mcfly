@@ -149,6 +149,33 @@ export function permissionDenial(line) {
   return null;
 }
 
+/**
+ * 0.28.2: отказы разрешений с ролью и командой. Субагент мог промолчать об отказе в ответе лиду, а в журнале
+ * claude -p он есть: событие permission_denied (номер вызова, номер субагента, причина), сам вызов — tool_use
+ * с тем же номером, роль — task_started субагента. Возвращает { line(строка), list() }.
+ */
+export function denialTracker() {
+  const calls = new Map(); const roles = new Map(); const seen = new Set(); const out = [];
+  const short = (t) => maskSecrets(String(t || '')).replace(/\s+/g, ' ').trim().slice(0, 160);
+  const callText = (c) => (c.name === 'Bash' ? c.input?.command : `${c.name}${c.input?.file_path ? ` ${c.input.file_path}` : ''}`);
+  return {
+    line(line) {
+      if (!line.includes('"tool_use"') && !line.includes('"system"')) return;
+      let ev; try { ev = JSON.parse(line); } catch { return; }
+      if (ev.type === 'assistant') { for (const c of ev.message?.content || []) if (c.type === 'tool_use' && c.id) calls.set(c.id, short(callText(c))); return; }
+      if (ev.type !== 'system') return;
+      if (ev.subtype === 'task_started' && ev.task_id) { roles.set(ev.task_id, ev.subagent_type || 'субагент'); return; }
+      if (ev.subtype !== 'permission_denied' || seen.has(ev.tool_use_id)) return;
+      seen.add(ev.tool_use_id);
+      out.push({ role: ev.agent_id ? roles.get(ev.agent_id) || 'субагент' : 'лид', command: calls.get(ev.tool_use_id) || ev.tool_name || '?', reason: short(ev.decision_reason || '').replace(/^\[|\]$/g, '') });
+    },
+    list: () => out.slice(),
+  };
+}
+
+/** 0.28.2: раздел отчёта прогона об отказах разрешений — пишет mcfly, а не команда. */
+export const denialsSection = (list) => (list.length ? `\n## Отказы разрешений (записал mcfly по журналу прогона)\n${list.map((d) => `- ${d.role}: \`${d.command.replace(/`/g, "'")}\`${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}\n` : '');
+
 /** Краткая человекочитаемая строка по событию stream-json (или null, если событие неинтересно). */
 export function summarizeEvent(line) {
   const denial = permissionDenial(line);
