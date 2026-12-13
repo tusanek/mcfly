@@ -4,7 +4,7 @@ import { readText, fmtShort, fmtDay, fmtDuration, truncate, pad2 } from './util.
 import { readMetrics, aggregate, formatEvents, runStats } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
 import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, pausedUntil, proposalExcerpt, approvalDeadline, isAutoApprovable, condenseNote, proposalSamples, archivedSince } from './approvals.js';
-import { loadIdeas, ideasBrief, allIdeas } from './ideas.js';
+import { loadIdeas, ideasBrief, allIdeas, isPaused } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
 import { createTelegram, chunk } from './telegram.js';
@@ -305,7 +305,7 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
     need.push(`Команда вернула вам пункт <b>${escHtml(x.id)}</b> «${escHtml(truncate(String(x.title || '').replace(/\s+/g, ' '), 120))}»: ${escHtml(truncate(x.held_note || 'без пояснения', 300))}${x.parts?.length ? ` (готово частей: ${x.parts.length}) — кнопки ниже: делать следующую часть или закрыть пункт, оставив сделанное` : ' — кнопки ниже: всё равно делать или закрыть без работы'}`);
   }
   // 0.7.8: предложения, ждущие решения, — из mcfly/ideas.yaml, а не из текста отчётов (текст устаревает, как только владелец решил)
-  const proposedIds = cfg.ideas?.enabled ? ideaList.filter((x) => x.status === 'proposed').map((x) => escHtml(x.id)) : [];
+  const proposedIds = cfg.ideas?.enabled ? ideaList.filter((x) => x.status === 'proposed' && !isPaused(x, cfg)).map((x) => escHtml(x.id)) : [];
   if (proposedIds.length) need.push(`Решить по предложениям: ${idList(proposedIds)} — кнопка «💡 Предложения»`);
   const found = pendingFindings(p, cfg);
   if (found) need.push(`Решить, передавать ли находки для доработки mcfly: ${found} — кнопка «📮 Находки для mcfly»`);
@@ -356,7 +356,7 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
   L.push(...(ch.length ? ch : ['Открытых изменений нет']));
   if (cfg.ideas?.enabled && since) {
     // 0.7.6: поимённо только то, что ещё ждёт решения или работы; решённое — числом
-    const fresh = ideaList.filter((x) => new Date(x.created_at) > since);
+    const fresh = ideaList.filter((x) => new Date(x.created_at) > since && !isPaused(x, cfg)); // 0.28.0: темы на паузе не показываются
     const ids = (st) => fresh.filter((x) => x.status === st).map((x) => escHtml(x.id)).join(', ');
     const parts = [ids('proposed') && `ждут решения: ${ids('proposed')}`, ids('taken') && `взяты, команда спланирует: ${ids('taken')}`].filter(Boolean);
     if (fresh.length) L.push(`💡 Новых предложений: ${fresh.length}${parts.length ? ` — ${parts.join('; ')}` : ''}`);

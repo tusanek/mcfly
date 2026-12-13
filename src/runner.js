@@ -19,7 +19,7 @@ import { pullAnswers, errorLine, spawnDayRun } from './pull.js';
 import { createTelegram } from './telegram.js';
 import { ensureVpn } from './vpn.js';
 import { STATUS_RU, plainWords, reportSections, humanItems, approvalCovered, isNone, nextRunText, progressWords, summaryKeyboard, changeTitle, planLabels } from './summary.js';
-import { ideasBrief, loadIdeas, saveIdeas, syncDoneIdeas, archiveIdeas } from './ideas.js';
+import { ideasBrief, loadIdeas, saveIdeas, syncDoneIdeas, archiveIdeas, openIdeas } from './ideas.js';
 import { enqueueNotice } from './notices.js';
 import { tickGoals } from './goals.js';
 import { pendingFindings } from './findings.js';
@@ -156,7 +156,7 @@ export function freshIdeasMessages(p, cfg, since) {
     if (!brief || !brief.proposed || brief.taken.length) return [];
     const changes = listChanges(p.openspecChanges);
     if (approvedWithWork(changes).length || pendingApprovals(changes).length) return [];
-    if (!loadIdeas(p).ideas.some((x) => x.status === 'proposed' && new Date(x.created_at) >= since)) return [];
+    if (!openIdeas(loadIdeas(p), cfg).some((x) => new Date(x.created_at) >= since)) return [];
     const parts = ideasView(p, cfg).map((text) => ({ text, keyboard: null }));
     const rows = ideasKeyboard(p, cfg);
     return rows.length ? [...parts, { text: 'Выберите, что команде взять в работу:', keyboard: rows }] : parts;
