@@ -81,8 +81,9 @@ const condenseProject = () => {
   writeSpec(dir, 'measures', req('Прошедший день', 120) + req('Вес', 2));
   return dir;
 };
-const condenseChange = (dir, name, delta) => {
-  const cdir = addChange(dir, name, { proposal: '## Простыми словами\nСжать правило.\n\n## Как это будет выглядеть\nСнаружи ничего не меняется.\n' });
+const CASES = '\n## Куда ушли случаи\n- «пример» → сценарий «пример» нового правила\n';
+const condenseChange = (dir, name, delta, cases = CASES) => {
+  const cdir = addChange(dir, name, { proposal: `## Простыми словами\nСжать правило.\n\n## Как это будет выглядеть\nСнаружи ничего не меняется.\n${cases}` });
   fs.mkdirSync(path.join(cdir, 'specs', 'measures'), { recursive: true });
   fs.writeFileSync(path.join(cdir, 'specs', 'measures', 'spec.md'), delta);
   return listChanges(paths(dir).openspecChanges).find((x) => x.name === name);
@@ -97,6 +98,15 @@ test('condenseCheck: старое убрано (REMOVED), новое короч�
   assert.match(condenseCheck(condenseChange(dir, 'long', GOOD.replace(req('День во фразе', 3), req('День во фразе', 200))), dir, small, 'measures/Прошедший день').error, /новое не короче старого/);
   assert.match(condenseCheck(condenseChange(dir, 'x', GOOD), dir, small, 'measures/Нет такого').error, /нет требования «Нет такого»/);
   assert.match(condenseCheck(condenseChange(dir, 'y', GOOD), dir, small, 'без-области').error, /--condense "<область>\/<имя требования>"/);
+});
+
+test('condenseCheck (0.28.3, F17): без перечня «Куда ушли случаи» или с пропущенным прежним сценарием — отказ', () => {
+  const dir = condenseProject();
+  writeSpec(dir, 'measures', req('Прошедший день', 120).replace('#### Scenario: пример', '#### Scenario: вчера\n- WHEN a\n- THEN b\n\n#### Scenario: позавчера') + req('Вес', 2));
+  assert.match(condenseCheck(condenseChange(dir, 'none', GOOD, ''), dir, small, 'measures/Прошедший день').error, /нет раздела «## Куда ушли случаи»: по строке на каждый прежний сценарий \(2\)/);
+  assert.match(condenseCheck(condenseChange(dir, 'part', GOOD, '\n## Куда ушли случаи\n- «вчера» → строка таблицы test/day.test.js\n'), dir, small, 'measures/Прошедший день').error, /не названы прежние сценарии \(1 из 2\): «позавчера»/);
+  const all = condenseCheck(condenseChange(dir, 'all', GOOD, '\n## Куда ушли случаи\n- «вчера» → строка таблицы\n- «позавчера» → сценарий нового правила\n'), dir, small, 'measures/Прошедший день');
+  assert.equal(all.error, undefined);
 });
 
 // 0.26.1 (F67): прежнее имя сохраняется — RENAMED во временное, REMOVED временное, ADDED под прежним; смена имени при ссылках — предупреждение

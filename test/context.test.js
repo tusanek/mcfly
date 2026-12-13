@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { paths } from '../src/state.js';
 import { buildContext } from '../src/context.js';
 import { loadQuestions, addQuestion, saveQuestions } from '../src/questions.js';
-import { listChanges, requestApproval, setApproval } from '../src/approvals.js';
+import { listChanges, requestApproval, setApproval, holdApproval } from '../src/approvals.js';
 import fs from 'node:fs'; import path from 'node:path';
 import { cfg, bareProject, addChange, tmpDir, git, gitRepo, changeBranch } from './helpers.js';
 
@@ -131,4 +131,16 @@ test('0.17.3: изменения из передачи, которых нет в
   assert.match(ctx, /Убрано из передачи — этих изменений уже нет в openspec\/changes[^\n]*: llm-adaptation\./);
   assert.doesNotMatch(ctx, /### llm-adaptation|1\. llm-adaptation/);
   assert.match(ctx, /2\. page-map-seed/);
+});
+
+test('0.28.1 (F15): возвращённые владельцу планы и сжатия не идут в запас планов', () => {
+  const dir = bareProject(); const p = paths(dir);
+  addChange(dir, 'plan-a'); addChange(dir, 'held-b'); addChange(dir, 'condense-c');
+  const [cc, hb, pa] = listChanges(p.openspecChanges).sort((x, y) => x.name.localeCompare(y.name));
+  requestApproval(pa); requestApproval(hb); requestApproval(cc, { condense: { area: 'bot', name: 'Фразы', before: 9000, after: 3000 } });
+  holdApproval(hb, 'проблемы нет');
+  const text = buildContext(p, cfg);
+  assert.match(text, /Ожидают одобрения \(3; в запасе планов 1 — возвращённые владельцу и сжатия требований не в счёт\):/);
+  assert.match(text, /- condense-c \(запрошено [^)]*\) — сжатие требования, ждёт владельца/);
+  assert.match(text, /- held-b \(запрошено [^)]*\) — возвращено владельцу командой/);
 });

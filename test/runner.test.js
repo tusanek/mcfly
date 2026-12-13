@@ -369,6 +369,21 @@ test('ссылки ночной авто-передачи — только пр�
   assert.match(fs.readFileSync(night.path, 'utf8'), /\nПрогоны: runs\/20260930-0005, runs\/20260930-0405\n/);
 });
 
+test('0.28.2: отказ разрешения субагенту — роль, команда и причина в отчёте прогона и заметке', async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const started = { type: 'system', subtype: 'task_started', task_id: 'a1', tool_use_id: 't0', subagent_type: 'mcfly:developer' };
+  const call = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'git merge --no-edit main' } }] } };
+  const denied = { type: 'system', subtype: 'permission_denied', tool_name: 'Bash', tool_use_id: 't1', agent_id: 'a1', decision_reason: '[Destructive or Unwanted Actions]' };
+  const result = { type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: 'Permission for this action was denied by the Claude Code auto mode classifier.' }] } };
+  fakeClaude(dir, { lines: [started, call, denied, denied, result, resultEvent()] });
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async () => {} });
+  const rec = readRecord(p, r.id);
+  assert.equal(rec.permission_denials, 1);
+  assert.match(rec.note, /отказов разрешений: 1 \(mcfly:developer: git merge --no-edit main\)/);
+  const summary = fs.readFileSync(path.join(p.runs, r.id, 'summary.md'), 'utf8');
+  assert.match(summary, /## Отказы разрешений \(записал mcfly по журналу прогона\)\n- mcfly:developer: `git merge --no-edit main` — Destructive or Unwanted Actions\n/);
+});
+
 test('0.5.1: последний слот — по времени, а не по порядку в конфигурации; quota в последнем слоте — авто-ночная', async () => {
   const dir = bareProject(); const p = paths(dir);
   fakeClaude(dir, { lines: [resultEvent({ is_error: true, result: "You've hit your weekly limit" })], exitCode: 1 });

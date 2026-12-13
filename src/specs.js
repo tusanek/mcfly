@@ -88,6 +88,9 @@ const renamesOf = (section) => {
  * других требований. Поэтому принимается и прежнее имя: RENAMED старое → временное, REMOVED временное, ADDED под старым именем.
  * Если план всё же меняет имя, а на старое ссылаются другие требования, — предупреждение.
  */
+/** 0.28.3 (F17): раздел плана сжатия с перечнем, куда ушёл каждый прежний случай. */
+export const CASES_TITLE = 'Куда ушли случаи';
+
 export function condenseCheck(change, projectDir, cfg, target) {
   const t = String(target || ''); const i = t.indexOf('/');
   if (i <= 0 || i === t.length - 1) return { error: 'нужно --condense "<область>/<имя требования>"' };
@@ -104,6 +107,12 @@ export function condenseCheck(change, projectDir, cfg, target) {
   if (!added.length) return { error: 'в дельте нет «## ADDED Requirements» с коротким требованием вместо старого' };
   const after = added.reduce((s, r) => s + r.chars, 0);
   if (after >= old.chars) return { error: `новое не короче старого: было ${old.chars} знаков, станет ${after}` };
+  // 0.28.3 (F17): перечень «прежний сценарий → куда ушёл» — иначе выпавший случай находило только ревью после выполнения плана
+  const scenarios = [...new Set([...(blocksOf(main).find((b) => b.name === name)?.text || '').matchAll(/^####\s+Scenario:\s*(.+?)\s*$/gm)].map((m) => m[1]))];
+  const map = ['proposal.md', 'design.md'].map((f) => (new RegExp(`^##\\s+${CASES_TITLE}\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'im').exec(readText(path.join(change.dir, f), '')) || [])[1] || '').join('\n');
+  if (!map.trim()) return { error: `в proposal.md нет раздела «## ${CASES_TITLE}»: по строке на каждый прежний сценарий (${scenarios.length}) и каждую форму фразы — «<прежний сценарий> → <правило или сценарий нового требования> | строка таблицы <файл теста>» (скилл mcfly-openspec, «Сжатие требования»)` };
+  const missing = scenarios.filter((x) => !map.includes(x));
+  if (missing.length) return { error: `в «${CASES_TITLE}» не названы прежние сценарии (${missing.length} из ${scenarios.length}): ${missing.slice(0, 5).map((x) => `«${x}»`).join(', ')}${missing.length > 5 ? ` и ещё ${missing.length - 5}` : ''} — для каждого строка «<сценарий> → куда ушёл»` };
   const max = Number(cfg.specs?.requirement_max) || 0;
   const warnings = max ? added.filter((r) => r.chars > max).map((r) => `«${r.name}» — ${r.chars} знаков, длиннее предела ${max}`) : [];
   if (section('MODIFIED').trim()) warnings.push('дельта ещё и меняет другие требования (MODIFIED) — сжатие лучше делать отдельно от правок поведения');
