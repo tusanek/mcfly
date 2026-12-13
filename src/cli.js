@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -63,6 +63,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
             похожее на заведённое (team, research) — отказ, если это другое: --differs "чем отличается"
+  ideas edit <Iн> [--title <t>] [--benefit <t>] [--how <t>] [--size <S|M|L>] [--needs-owner <t>]   поправить текст пункта (в прогоне — только «в списке» и заведённого в этом же прогоне)
   ideas set <Iн> proposed|taken|rejected|done [--note <t>]   решение владельца в сессии (в прогоне запрещено)
   ideas done <Iн,…> --change <имя>                закрыть взятый пункт по изменению из архива (можно в прогоне)
   ideas first <Iн>                                взятый пункт — первым в очереди на план (в прогоне запрещено)
@@ -249,6 +250,12 @@ export async function main(argv) {
         const miss = ids.filter((id) => !findAnyIdea(data, id));
         if (miss.length) { console.error(`${miss.join(', ')}: такого предложения нет`); return 1; }
         log(ids.map((id) => formatIdea(findAnyIdea(data, id)) + (isArchivedIdea(data, id) ? '\n  В архиве: mcfly/ideas-archive.yaml' : '')).join('\n\n')); return 0;
+      }
+      if (sub === 'edit') {
+        // 0.28.4 (F16, F81): поправить текст пункта; в прогоне — только своего, заведённого в этом же прогоне
+        const r = editIdea(data, rest[0], { title: values.title, benefit: values.benefit, how: values.how, size: values.size, needsOwner: values['needs-owner'] }, { runId: runIdEnv, now });
+        if (r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
+        saveIdeas(p, data); log(`${r.idea.id}: поправлено — ${r.changed.join(', ')}`); return 0;
       }
       if (sub === 'add') {
         try {

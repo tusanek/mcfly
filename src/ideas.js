@@ -236,6 +236,31 @@ export function addIdea(data, { title, benefit, how = '', source, ref = '', size
   return idea;
 }
 
+/**
+ * 0.28.4 (F16, F81): правка текста пункта. В прогоне (runId) — только пункт «в списке», заведённый в этом же прогоне:
+ * неточность в --how или --benefit иначе оставалась до решения владельца. Вне прогона — любой нерешённый пункт.
+ * fields: { title, benefit, how, size, needsOwner } — только заданные. { idea, changed: [поля] } или { error }.
+ */
+export function editIdea(data, id, fields, { runId = '', now = new Date() } = {}) {
+  const idea = findIdea(data, id);
+  if (!idea) return { error: isArchivedIdea(data, id) ? 'пункт в архиве — решённое не правится' : 'такого предложения нет' };
+  if (runId && (idea.run_id !== runId || idea.status !== 'proposed')) return { error: 'в прогоне правится только пункт «в списке», заведённый в этом же прогоне; неточность в другом пункте — в отчёт' };
+  if (['done', 'rejected'].includes(idea.status)) return { error: `пункт решён («${IDEA_STATUS_RU[idea.status]}») — решённое не правится` };
+  const map = { title: 'title', benefit: 'benefit', how: 'how', size: 'size', needsOwner: 'needs_owner' };
+  const changed = [];
+  for (const [k, field] of Object.entries(map)) {
+    if (fields[k] == null) continue;
+    const v = String(fields[k]).trim();
+    if ((k === 'title' || k === 'benefit') && !v) return { error: `пустое ${k === 'title' ? 'название (--title)' : '«что даст» (--benefit)'} не годится` };
+    if (k === 'size' && !IDEA_SIZES.includes(v)) return { error: `Неизвестный размер "${v}". Допустимо: ${IDEA_SIZES.join(', ')}` };
+    if (k === 'title') { const twin = allIdeas(data).find((x) => x !== idea && norm(x.title) === norm(v)); if (twin) return { error: `Такое предложение уже есть: ${twin.id}` }; }
+    if (idea[field] !== v) { idea[field] = v; changed.push(k === 'needsOwner' ? 'needs-owner' : k); }
+  }
+  if (!changed.length) return { error: 'нечего менять: укажите --title, --benefit, --how, --size или --needs-owner с новым текстом' };
+  idea.edited_at = now.toISOString();
+  return { idea, changed };
+}
+
 /** Переход статуса от имени actor (bot | team | session): { idea, error }; запрещённый или повторный переход ничего не меняет. */
 export function transitionIdea(data, id, to, { actor, note = '', change = '', now = new Date() }) {
   const idea = findIdea(data, id);
