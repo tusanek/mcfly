@@ -55,8 +55,10 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${deps ? ` — ${deps}` : ''}`);
   }
   const pend = pendingApprovals(changes);
-  L.push('', `Ожидают одобрения (${pend.length}):`);
-  for (const c of pend) L.push(`- ${c.name} (запрошено ${c.mcfly.requested_at ? fmtShort(new Date(c.mcfly.requested_at)) : '?'})${c.mcfly.held ? ' — возвращено владельцу командой, ждёт его решения: не реализовывать' : ''}`);
+  // 0.28.1 (F15): возвращённые владельцу планы и сжатия требований в запас планов по взятым пунктам не идут
+  const stock = pend.filter((c) => !c.mcfly.held && !c.mcfly.condense).length;
+  L.push('', `Ожидают одобрения (${pend.length}${stock !== pend.length ? `; в запасе планов ${stock} — возвращённые владельцу и сжатия требований не в счёт` : ''}):`);
+  for (const c of pend) L.push(`- ${c.name} (запрошено ${c.mcfly.requested_at ? fmtShort(new Date(c.mcfly.requested_at)) : '?'})${c.mcfly.held ? ' — возвращено владельцу командой, ждёт его решения: не реализовывать' : c.mcfly.condense ? ' — сжатие требования, ждёт владельца' : ''}`);
   const paused = pausedChanges(changes);
   if (paused.length) {
     L.push('', `Отложены владельцем до даты — не брать, не планировать заново (${paused.length}):`);

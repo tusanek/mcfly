@@ -239,7 +239,7 @@ test('0.16.1: approval request сохраняет отпечаток; добав
   await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async (t) => { notes.push(t); }, startRun: () => {} });
   assert.equal(listChanges(p.openspecChanges)[0].mcfly.approval, 'pending');
   assert.match(fs.readFileSync(p.answers, 'utf8'), /quiet возвращено на одобрение владельца\nплан изменился после быстрого одобрения/);
-  assert.match(fs.readFileSync(path.join(p.runs, fs.readdirSync(p.runs)[0], 'prompt.md'), 'utf8'), /Ожидают одобрения \(1\)/);
+  assert.match(fs.readFileSync(path.join(p.runs, fs.readdirSync(p.runs)[0], 'prompt.md'), 'utf8'), /Ожидают одобрения \(1; в запасе планов 0 — возвращённые/);
 });
 
 test('0.16.2: approval check — отказ для неодобренного и для изменённого быстрого плана (с возвратом владельцу)', () => {
