@@ -52,7 +52,7 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   for (const { change: c, after, blockedBy, mutual } of ordered) {
     const onBranch = branchProgress(p.projectDir, c.name);
     const deps = [after.length ? `после ${after.join(', ')}` : '', mutual.length ? `не параллельно с ${mutual.join(', ')} (планы ссылаются друг на друга, порядок по приоритету)` : '', blockedBy.length ? `НЕ БРАТЬ: план требует ещё не одобренного ${blockedBy.join(', ')}` : ''].filter(Boolean).join('; ');
-    L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${deps ? ` — ${deps}` : ''}`);
+    L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${deps ? ` — ${deps}` : ''}${c.mcfly.plan_code?.length ? ` — код в коммите плана уже в main (${c.mcfly.plan_code.join(', ')}): передай ревьюеру, он проверяет и его` : ''}`);
   }
   const pend = pendingApprovals(changes);
   // 0.28.1 (F15): возвращённые владельцу планы и сжатия требований в запас планов по взятым пунктам не идут

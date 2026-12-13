@@ -13,9 +13,9 @@ import { composeSummary, sendSummary, htmlToPlain, techTail } from './summary.js
 import { pullAnswers, pollAnswers } from './pull.js';
 import { buildContext, isMcflyProject, hasProduct } from './context.js';
 import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestions } from './questions.js';
-import { branchProgress, commitPaths } from './git.js';
+import { branchProgress, commitPaths, planCodeFiles } from './git.js';
 import { oversizeInChange, condenseCheck } from './specs.js';
-import { listChanges, requestApproval, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
+import { listChanges, requestApproval, markPlanCode, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
 import { appendMetric, readMetrics, aggregate, formatEvents } from './metrics.js';
 import { createTelegram, extractMessages } from './telegram.js';
 import * as schedule from './schedule.js';
@@ -375,6 +375,14 @@ export async function main(argv) {
         // и настоящие предупреждения теряются в этом шуме
         { const miss = ['Why', 'What Changes'].filter((h) => !new RegExp(`^##\\s+${h}\\s*$`, 'im').test(c.proposal || ''));
           if (miss.length) log(`⚠ В proposal.md нет ${miss.map((h) => `«## ${h}»`).join(' и ')}: openspec archive будет предупреждать. Назовите так разделы «зачем» и «что меняется» (текст в них — по-русски).`); }
+        // 0.28.5 (F19): код вне openspec в коммитах плана уже в main — такой план ждёт владельца, ревьюер проверяет и этот код
+        const planCode = planCodeFiles(projectDir, c.name);
+        const planCodeMsg = planCode.length ? ` В коммите плана правка кода (${planCode.join(', ')}) — она уже в main, до разработчика и ревью: план ждёт кнопки владельца, ревьюер проверит и её.` : '';
+        if (planCode.length && values.followup != null && !values.idea) {
+          requestApproval(c, { category, priority: values.priority, now }); markPlanCode(c, planCode);
+          appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_proposed', value: 1, change: c.name });
+          log(`Одобрение запрошено: ${c.name} (доделка к ${String(values.followup || '').trim()}).${planCodeMsg}`); return 0;
+        }
         if (values.followup != null) {
           // 0.17.0: доделка к завершённому изменению — без «Берём»: либо одобряется сразу по признакам плана, либо отказ
           // (тогда это обычное предложение в список). Одобрение молчанием для неё не запрашивается.
@@ -397,9 +405,10 @@ export async function main(argv) {
           const k = condenseCheck(c, projectDir, cfg, values.condense);
           if (k.error) { console.error(`${c.name}: ${k.error}`); return 1; }
           requestApproval(c, { category, priority: values.priority, now, condense: { area: k.area, name: k.name, before: k.before, after: k.after } });
+          if (planCode.length) markPlanCode(c, planCode);
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_proposed', value: 1, change: c.name });
           for (const w of k.warnings) log(`⚠ ${w}`);
-          log(`Одобрение запрошено: ${c.name} — сжатие требования «${k.name}» (${k.area}): было ${k.before} знаков, станет ${k.after}. Одобряет только владелец; до одобрения не реализуйте.`); return 0;
+          log(`Одобрение запрошено: ${c.name} — сжатие требования «${k.name}» (${k.area}): было ${k.before} знаков, станет ${k.after}. Одобряет только владелец; до одобрения не реализуйте.${planCodeMsg}`); return 0;
         }
         let idea = null; let ideas = []; let items = [];
         if (values.idea) {
@@ -431,7 +440,8 @@ export async function main(argv) {
         const priority = values.priority ?? (items.some((it) => it.first_at) ? firstPriority(changes, c) : undefined);
         requestApproval(c, { category, priority, now, idea, ideas }); appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_proposed', value: 1, change: c.name });
         // 0.16.0, быстрый путь: небольшой взятый пункт без видимых изменений одобряется сразу — по признакам плана, а не по слову команды
-        const block = items.length ? fastTrackBlock(c, items, cfg, category) : 'план не по взятому пункту';
+        if (planCode.length) markPlanCode(c, planCode);
+        const block = planCode.length ? 'в коммите плана правка кода' : items.length ? fastTrackBlock(c, items, cfg, category) : 'план не по взятому пункту';
         const noSpecs = items.length ? markNoSpecs(c) : false; // 0.19.2: план по пункту «снаружи ничего не меняется» без дельт
         // 0.26.4: «тихий» план по пункту может давать уже существующий ответ в новом случае (F54) — не «поведение не меняйте»
         const noSpecsNote = noSpecs ? ' Дельт спецификаций нет — mcfly поставил skip_specs: true; требований не меняйте, поведение — только то, что названо в «Простыми словами».' : '';
@@ -441,7 +451,7 @@ export async function main(argv) {
           appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} одобрено сразу после «Берём» (быстрый путь, ${ideas.join(', ')})\n`);
           log(`Одобрено сразу: ${c.name} (быстрый путь). Реализуйте его в этом же прогоне, если лимит изменений не исчерпан.${noSpecsNote}`); return 0;
         }
-        log(`Одобрение запрошено: ${c.name}. Человек увидит его в утренней сводке.${items.length && cfg.ideas.fast_sizes.length ? ` Ждёт кнопки владельца: ${block}.` : ''}${noSpecsNote}`); return 0; }
+        log(`Одобрение запрошено: ${c.name}. Человек увидит его в утренней сводке.${items.length && cfg.ideas.fast_sizes.length && !planCode.length ? ` Ждёт кнопки владельца: ${block}.` : ''}${planCodeMsg}${noSpecsNote}`); return 0; }
       // Решение человека сразу в истории; во время прогона HEAD под агентами не двигаем — метаданные закоммитит прогон.
       const commitMeta = (message) => {
         if (exists(p.lock)) { log('Не закоммичено: идёт прогон, метаданные одобрения закоммитит он.'); return 0; }

@@ -57,8 +57,11 @@ export function approvalDeadline(change, cfg) {
 /** План по пункту списка предложений (mcfly.idea, 0.7.0) молчанием не одобряется — только кнопкой владельца. */
 // 0.17.0: план, который команда вернула владельцу (mcfly.held), молчанием тоже не одобряется
 // 0.26.0 (F66): сжатие требования одобряет только владелец — требования его договор с командой, молчание тут не согласие
-export function isAutoApprovable(change, cfg) { return !change.mcfly.idea && !change.mcfly.held && !change.mcfly.condense && autoDefault(cfg, change.mcfly.category || 'spec'); }
+export function isAutoApprovable(change, cfg) { return !change.mcfly.idea && !change.mcfly.held && !change.mcfly.condense && !change.mcfly.plan_code?.length && autoDefault(cfg, change.mcfly.category || 'spec'); }
 /** Строка о сжатии требования для карточки одобрения (0.26.0): « — сжатие требования «X»: было N знаков, станет M» или ''. */
+/** 0.28.5 (F19): код вне openspec в коммитах плана — пометка в метаданных и строка для владельца. */
+export function markPlanCode(change, files) { return writeMeta(change, { ...change.mcfly, plan_code: files }); }
+export const planCodeNote = (change) => { const f = change.mcfly.plan_code || []; return f.length ? ` — ⚠️ в коммите плана уже правка кода в main: ${f.slice(0, 3).join(', ')}${f.length > 3 ? ` и ещё ${f.length - 3}` : ''}` : ''; };
 export const condenseNote = (change) => { const k = change.mcfly.condense; return k?.name ? ` — сжатие требования «${k.name}» (${k.area}): было ${k.before} знаков, станет ${k.after}, поведение не меняется` : ''; };
 /** Авто-одобряет просроченные pending-изменения (кроме категорий без auto_default). */
 export function expireApprovals(changes, cfg, now = new Date()) {
