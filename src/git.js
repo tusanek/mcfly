@@ -82,3 +82,18 @@ export function shiftBranches(projectDir) {
 }
 /** Короткий sha ветки или null. */
 export function branchSha(projectDir, branch) { return git(projectDir, ['rev-parse', '--short=7', branch])?.trim() || null; }
+
+/**
+ * 0.28.5 (F19): файлы вне openspec/ и mcfly/ в коммитах плана — коммитах, которые трогали openspec/changes/<имя>.
+ * Такой код попадает в main с планом, до разработчика и ревью: план ждёт владельца, ревьюер проверяет и эти файлы.
+ */
+export function planCodeFiles(projectDir, name) {
+  const shas = (git(projectDir, ['log', '--format=%H', '--', `openspec/changes/${name}`]) || '').split('\n').filter(Boolean);
+  const out = new Set();
+  for (const sha of shas) {
+    for (const f of (git(projectDir, ['show', '--name-only', '--format=', sha]) || '').split('\n').filter(Boolean)) {
+      if (!/^(openspec|mcfly)\//.test(f)) out.add(f);
+    }
+  }
+  return [...out].sort();
+}

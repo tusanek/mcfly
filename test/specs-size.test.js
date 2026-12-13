@@ -72,6 +72,7 @@ test('правила: требование — общее правило, пер
 
 // --- 0.26.0: сжатие требования ---
 import { condenseCheck } from '../src/specs.js';
+import { loadIdeas, saveIdeas, addIdea, transitionIdea } from '../src/ideas.js';
 import { expireApprovals, isAutoApprovable } from '../src/approvals.js';
 import { summaryData } from '../src/summary.js';
 
@@ -154,6 +155,17 @@ test('approval request --condense: запрос владельцу с «было
   assert.deepEqual(expireApprovals([c], cfgDir, new Date(Date.now() + 30 * 86400_000)), []);
   assert.ok(summaryData(p, cfgDir).need.some((x) => /сжатие требования «Прошедший день» \(measures\): было \d+ знаков, станет \d+, поведение не меняется/.test(x)));
   assert.equal(cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день', '--idea', 'I1'], dir).status, 1);
+});
+
+test('approval request --condense --idea --part (0.28.6, F18): сжатие по взятому пункту — пункт спланирован частью, одобряет владелец', () => {
+  const dir = condenseProject(); const p = paths(dir); condenseChange(dir, 'condense-day', GOOD);
+  const data = loadIdeas(p); const it = addIdea(data, { title: 'Сжать разросшиеся требования', benefit: 'короче', source: 'team', size: 'L' }); transitionIdea(data, it.id, 'taken', { actor: 'session' }); saveIdeas(p, data);
+  const r = cli(['approval', 'request', 'condense-day', '--condense', 'measures/Прошедший день', '--idea', it.id, '--part'], dir);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`condense-day \\(${it.id}\\) — сжатие требования «Прошедший день» \\(measures\\)`));
+  const c = listChanges(p.openspecChanges).find((x) => x.name === 'condense-day');
+  assert.equal(c.mcfly.approval, 'pending'); assert.equal(c.mcfly.idea, it.id); assert.equal(c.mcfly.condense.name, 'Прошедший день');
+  const after = loadIdeas(p).ideas.find((x) => x.id === it.id);
+  assert.equal(after.status, 'planned'); assert.ok((after.parts || [after.change]).includes('condense-day'));
 });
 
 test('контекст: предлагает сжать самое длинное, пока нет открытого сжатия; condense: false — не предлагает', () => {
