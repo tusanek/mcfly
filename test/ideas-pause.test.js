@@ -114,3 +114,13 @@ test('CLI: ideas pause, list (--paused, --like), unpause; в прогоне — 
   assert.ok(loadIdeas(p).ideas.every((x) => !x.paused));
   assert.ok(openIdeas(loadIdeas(p), withPause()).length === 3);
 });
+
+test('0.28.7: шаг жителя передаёт ему темы на паузе; без тем — ни слова', async () => {
+  const { dwellerStep } = await import('../src/dweller.js');
+  const due = { why: 'schedule', runs: 6 };
+  const step = dwellerStep(due, 'mcfly/runs/X', [REASON]);
+  assert.ok(step.includes(`темы, которые владелец поставил на паузу: «${REASON}» — новых пунктов и пересмотров по ним он не заводит`), step);
+  assert.ok(step.includes('пунктом о поломке, подтверждённой запуском'));
+  assert.ok(!dwellerStep(due, 'mcfly/runs/X').includes('на паузу'));
+  assert.ok(!step.includes('{{PAUSE}}') && !dwellerStep(due, 'mcfly/runs/X').includes('{{PAUSE}}'));
+});
