@@ -28,13 +28,15 @@ const FOLLOWUPS_STEP = `
 const FAST_AFTER = ' Планы, которые `mcfly approval request` одобрил сразу (быстрый путь, см. b), реализуй в этом же прогоне в счёт того же лимита изменений.';
 /** Дизайнер до одобрения (0.11.0) — только в проекте с описанием продукта: вызывает лид, потому что субагент не может вызвать другого субагента. */
 const DESIGN_STEP = 'Если изменение меняет то, что человек видит или нажимает, — сообщения и кнопки бота, уведомления, экраны — после планировщика сам вызови mcfly:designer: он пишет в proposal.md раздел «Как это будет выглядеть» с образцами; в плане нет ничего сверх взятого пункта — добавку оформи отдельным предложением `mcfly ideas add --source team`. Изменение без видимой части — в этом разделе одна строка «Снаружи ничего не меняется». Без раздела `mcfly approval request` план не примет. ';
+/** 0.28.0: причины тем на паузе (ideas.paused) одной строкой каждая — для шага 5a и шага жителя (0.28.7). */
+const pausedTexts = (ideas) => Object.values(ideas?.paused && typeof ideas.paused === 'object' && !Array.isArray(ideas.paused) ? ideas.paused : {}).map((v) => String(v).replace(/\s+/g, ' ').trim()).filter(Boolean);
 /** Шаг 5a «Предложения» (0.7.0): пополнение списка по потолкам из ideas. */
 function ideasStep(ideas) {
   const research = ideas.research
     ? 'похожие системы (\`--source research\`, \`--ref\` — ссылка на страницу): как похожие продукты решают то же; поиск в интернете — только внутри доли времени шага.'
     : 'поиск похожих систем выключен (ideas.research: false).';
   // 0.28.0: темы на паузе (ideas.paused) — новых пунктов по ним не заводить; поломку уже работающего чинить можно
-  const topics = Object.values(ideas.paused && typeof ideas.paused === 'object' ? ideas.paused : {}).map((v) => String(v).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const topics = pausedTexts(ideas);
   const paused = topics.length ? `\n   Владелец поставил на паузу: ${topics.map((v) => `«${v}»`).join('; ')} — новых пунктов по этим темам не заводи, и пересмотров правил по ним тоже; поломку того, что уже работает, чинить можно — пунктом о поломке, подтверждённой запуском.` : '';
   return `5a. Предложения (список mcfly/ideas.yaml, кнопка «💡 Предложения» в боте). Пропусти шаг, если до дедлайна меньше 20 минут. Потолок: обычный прогон — до ${ideas.per_run} новых пунктов и до 10 % времени прогона; прогон без работы (ветка 2c) — до ${ideas.per_idle_run} пунктов и до 25 % времени. Работу делает субагент mcfly:analyst; пункты добавляй только командой \`mcfly ideas add\` (ideas.yaml руками не правь). Источники по порядку:
    - бэклог владельца (${ideas.backlog || 'не задан — пропусти'}): перенеси в список все ещё не перенесённые пункты как есть, \`--source owner-backlog\`, \`--ref\` — место в бэклоге, без пересказа смысла; перенос бэклога идёт вне потолка пунктов; пункты, которые бэклог помечает сделанными или запрещёнными к планированию, не переноси;
@@ -60,7 +62,7 @@ export function buildLeadPrompt({ cfg, p, runId, mode, deadline, context, nightH
   const front = renderTemplate(ideasOn ? IDEAS_FRONT : LEGACY_FRONT, { MAX_CHANGES: limit, PLAN_AHEAD: ahead, PLAN_IDLE: Math.max(ahead, limit), DESIGN: hasProduct(p) ? DESIGN_STEP : '',
     FAST_PLAN: fast ? renderTemplate(FAST_PLAN, fast) : SLOW_PLAN, FAST_AFTER: fast ? FAST_AFTER : '' });
   return renderTemplate(tpl, {
-    WORK_FRONT: front, FOLLOWUPS_STEP: followups, DWELLER_STEP: dwellerStep(dwellerDue(p, cfg), `mcfly/runs/${runId}`), IDEAS_STEP: ideasOn ? ideasStep(cfg.ideas) : '', UX_STEP: hasProduct(p) ? UX_STEP : '',
+    WORK_FRONT: front, FOLLOWUPS_STEP: followups, DWELLER_STEP: dwellerStep(dwellerDue(p, cfg), `mcfly/runs/${runId}`, ideasOn ? pausedTexts(cfg.ideas) : []), IDEAS_STEP: ideasOn ? ideasStep(cfg.ideas) : '', UX_STEP: hasProduct(p) ? UX_STEP : '',
     RUN_ID: runId, MODE: mode, PROJECT: cfg.project, PROJECT_DIR: p.projectDir, MAX_MINUTES: cfg.run.max_minutes, DEADLINE: fmtLocal(deadline),
     MAX_CHANGES: limit, MAX_TASKS: cfg.limits.max_tasks_per_change, CONTEXT: context, RUN_DIR: `mcfly/runs/${runId}`, NIGHT_HANDOFF: nightHandoff,
   });
