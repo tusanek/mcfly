@@ -8,7 +8,7 @@ import { loadIdeas, ideasBrief, allIdeas, isPaused } from './ideas.js';
 import { expectedSlots, slotKey } from './window.js';
 import { loadState, saveState } from './state.js';
 import { createTelegram, chunk } from './telegram.js';
-import { branchProgress, branchTasks } from './git.js';
+import { branchProgress, branchTasks, productFilesBetween } from './git.js';
 import { autoDefault } from './config.js';
 import { latestShift } from './shift-files.js';
 import { enqueueNotice } from './notices.js';
@@ -184,6 +184,22 @@ export function reportNeeds(p, cfg, rep) {
   const after = rep.record ? runEnd(rep.record) : new Date(fs.statSync(path.join(p.runs, rep.id, 'summary.md')).mtimeMs);
   return textNeeds(humanItems(rep.sec), { cfg, records: readMetrics(p), changes: listChanges(p.openspecChanges), ideaList: allIdeas(loadIdeas(p)), after });
 }
+const WORK_EVENTS = new Set(['tasks_done', 'changes_archived', 'changes_fast']);
+/**
+ * 0.28.8 (F82): строка для прогона, в котором код продукта не менялся, — «в продукте ничего не менялось; планов на одобрение: 1; новые предложения: I1, I2»;
+ * null — прогон работал (коммиты вне openspec/ и mcfly/, закрытые задачи, завершённые или быстрые изменения) или git не ответил.
+ * Окно — от начала прогона до конца плюс 10 минут: служебный коммит прогона делается после его конца.
+ */
+export function idleRun(p, r, records, ideaList) {
+  const from = new Date(r.started_at); const to = new Date(runEnd(r).getTime() + 10 * 60_000);
+  if (records.some((e) => e.type === 'event' && e.run_id === r.id && WORK_EVENTS.has(e.key) && Number(e.value ?? 1) > 0)) return null;
+  const files = productFilesBetween(p.projectDir, from, to);
+  if (files === null || files.length) return null;
+  const end = runEnd(r);
+  const ideas = ideaList.filter((x) => x.created_at && new Date(x.created_at) >= from && new Date(x.created_at) <= end).map((x) => escHtml(x.id));
+  const plans = records.filter((e) => e.type === 'event' && e.run_id === r.id && e.key === 'changes_proposed').length;
+  return ['в продукте ничего не менялось', plans && `планов на одобрение: ${plans}`, ideas.length && `новые предложения: ${ideas.join(', ')}`].filter(Boolean).join('; ');
+}
 /** Разбивает HTML по строкам на куски не длиннее max, не разрывая <blockquote>; кусок длиннее max — простым текстом. */
 export function splitHtml(html, max = TG_MAX) {
   const units = []; let cur = []; let depth = 0;
@@ -333,7 +349,13 @@ export function summaryData(p, cfg, { now = new Date(), since = null } = {}) {
 
   // 1а. Простыми словами — пересказ отчётов для человека, не читающего код: до трёх последних прогонов, целиком (0.9.0).
   const plainRuns = reports.map(({ r, sec }) => ({ r, text: plainWords(sec) })).filter((x) => x.text).slice(-3);
-  for (const { r, text } of plainRuns) L.push('', `<b>🗣 Прогон ${escHtml(r.slot || hhmm(new Date(r.started_at)))} простыми словами</b>`, plainHtml(text));
+  // 0.28.8 (F82): прогон, где код не менялся, — одной строкой: длинный пересказ «ничего не менялось» растягивал сводку на два сообщения
+  for (const { r, text } of plainRuns) {
+    const slot = escHtml(r.slot || hhmm(new Date(r.started_at)));
+    const idle = idleRun(p, r, records, ideaList);
+    if (idle) L.push('', `<b>🗣 Прогон ${slot}:</b> ${idle}`);
+    else L.push('', `<b>🗣 Прогон ${slot} простыми словами</b>`, plainHtml(text));
+  }
 
   // 2. Прогоны — строка со значком; пропущенные слоты по расписанию.
   L.push('', '<b>🌙 Прогоны</b>');

@@ -97,3 +97,14 @@ export function planCodeFiles(projectDir, name) {
   }
   return [...out].sort();
 }
+
+/**
+ * 0.28.8 (F82): файлы вне openspec/ и mcfly/, которые меняли коммиты текущей ветки (по первому родителю, слияния — целиком)
+ * с датой в [since, until]. null — git не ответил (не репозиторий и т. п.): тогда о работе прогона судить нельзя.
+ */
+export function productFilesBetween(projectDir, since, until) {
+  const out = git(projectDir, ['log', 'HEAD', '--first-parent', '--diff-merges=first-parent', '--name-only', '--format=',
+    `--since=${new Date(since).toISOString()}`, `--until=${new Date(until).toISOString()}`]);
+  if (out === null) return null;
+  return [...new Set(out.split('\n').filter((f) => f && !/^(openspec|mcfly)\//.test(f)))].sort();
+}

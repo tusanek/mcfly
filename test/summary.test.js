@@ -733,3 +733,33 @@ test('0.18.3: отказ Telegram (не связь) — без пометки д
   assert.equal(loadState(p).summary_pending, undefined);
   assert.doesNotMatch(sent.at(-1), /дошлю/);
 });
+
+// 0.28.8 (F82): прогон, где код продукта не менялся, — одна строка вместо пересказа
+import { spawnSync as spawnF82 } from 'node:child_process';
+test('0.28.8 (F82): пересказ прогона без изменений в продукте сжат до строки; прогон с кодом, задачами или без git — целиком', () => {
+  const dir = gitRepo(bareProject()); const p = paths(dir);
+  const commitAt = (file, at) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), String(at));
+    git(dir, 'add', '-f', file);
+    const r = spawnF82('git', ['commit', '-q', '-m', file], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: at.toISOString(), GIT_COMMITTER_DATE: at.toISOString() } });
+    assert.equal(r.status, 0, String(r.stderr));
+  };
+  const at = (h, m = 0) => new Date(2026, 9, 1, h, m);
+  const PLAIN = (i) => `## Простыми словами\nЧто сделано: прогон ${i} подробно.\nЗачем: польза ${i}.\nЧто дальше: шаг ${i}.\n`;
+  for (const [i, h] of [[1, 1], [2, 3], [3, 5]]) { run(p, { id: `20261001-0${h}00`, slot: `0${h}:00`, status: 'ok', started_at: at(h).toISOString(), ended_at: at(h, 30).toISOString() }); report(p, `20261001-0${h}00`, PLAIN(i)); }
+  commitAt('src/app.js', at(1, 10)); // 01:00 — код продукта
+  commitAt('mcfly/progress.md', at(3, 35)); commitAt('openspec/changes/x/proposal.md', at(3, 20)); // 03:00 — только служебное и план
+  commitAt('src/late.js', at(4, 50)); // после окна прогона 03:00 (конец + 10 минут) — не его
+  appendMetric(p, { type: 'event', at: at(3, 20).toISOString(), run_id: '20261001-0300', key: 'changes_proposed', value: 1, change: 'x' });
+  appendMetric(p, { type: 'event', at: at(5, 20).toISOString(), run_id: '20261001-0500', key: 'tasks_done', value: 2, change: '' }); // 05:00 — задачи закрыты
+  const d = li(p); ai(d, { title: 'Идея ночи', benefit: 'y', source: 'team', size: 'S', now: at(3, 15) }); si(p, d);
+  const html = compose(p);
+  assert.match(html, /<b>🗣 Прогон 01:00 простыми словами<\/b>\n<b>Что сделано:<\/b> прогон 1 подробно\./);
+  assert.match(html, /\n\n<b>🗣 Прогон 03:00:<\/b> в продукте ничего не менялось; планов на одобрение: 1; новые предложения: I1\n\n/);
+  assert.doesNotMatch(html, /прогон 2 подробно/);
+  assert.match(html, /<b>🗣 Прогон 05:00 простыми словами<\/b>\n<b>Что сделано:<\/b> прогон 3 подробно\./);
+  // без git о работе судить нельзя — пересказ целиком
+  const bare = paths(bareProject());
+  run(bare, { id: '20261001-0300', slot: '03:00', status: 'ok', started_at: at(3).toISOString(), ended_at: at(3, 30).toISOString() }); report(bare, '20261001-0300', PLAIN(2));
+  assert.match(compose(bare), /<b>🗣 Прогон 03:00 простыми словами<\/b>\n<b>Что сделано:<\/b> прогон 2 подробно\./);
+});
