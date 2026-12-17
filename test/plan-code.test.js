@@ -62,3 +62,37 @@ test('approval request --followup с кодом в коммите плана —
   assert.equal(c.mcfly.approval, 'pending');
   assert.equal(isAutoApprovable(c, parseConfig(fs.readFileSync(p.config, 'utf8'))), false);
 });
+
+// 0.28.9 (F83): образцы плана в design/samples — не код; прежняя пометка снимается повторным запросом
+test('planCodeFiles: картинки и страницы образцов design/samples — не код плана', () => {
+  const { dir } = project();
+  addChange(dir, 'with-samples', { proposal: QUIET });
+  const at = path.join(dir, 'design', 'samples', 'with-samples'); fs.mkdirSync(at, { recursive: true });
+  for (const f of ['01.html', '01-light.png', '01-dark.png']) fs.writeFileSync(path.join(at, f), 'x');
+  fs.writeFileSync(path.join(dir, 'design', 'samples', 'telegram-chat.html'), 'x');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план with-samples');
+  assert.deepEqual(planCodeFiles(dir, 'with-samples'), []);
+  // прочее в design/samples — код: иначе через папку образцов код уходил бы в main мимо владельца
+  fs.writeFileSync(path.join(at, 'helper.js'), 'x'); fs.writeFileSync(path.join(at, '01.md'), 'x');
+  fs.appendFileSync(path.join(dir, 'openspec', 'changes', 'with-samples', 'tasks.md'), '- [ ] ещё\n');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'ещё план with-samples');
+  assert.deepEqual(planCodeFiles(dir, 'with-samples'), ['design/samples/with-samples/01.md', 'design/samples/with-samples/helper.js']);
+});
+
+test('approval request: прежняя пометка plan_code без кода в коммитах плана снимается', () => {
+  const { dir, p } = project();
+  addChange(dir, 'stale', { proposal: QUIET, meta: { schema: 'spec-driven', mcfly: { plan_code: ['design/samples/stale/01-light.png'] } } });
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план stale');
+  const r = cli(['approval', 'request', 'stale', '--idea', 'I1'], dir);
+  assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stdout, /правка кода/);
+  assert.equal(listChanges(p.openspecChanges).find((x) => x.name === 'stale').mcfly.plan_code, undefined);
+});
+
+test('git не ответил — planCodeFiles null, прежняя пометка plan_code при запросе остаётся', () => {
+  const dir = bareProject(); const p = paths(dir); fs.writeFileSync(p.config, CONFIG); // не git-репозиторий
+  addChange(dir, 'kept', { proposal: QUIET, meta: { schema: 'spec-driven', mcfly: { plan_code: ['src/Real.java'] } } });
+  assert.equal(planCodeFiles(dir, 'kept'), null);
+  const r = cli(['approval', 'request', 'kept'], dir);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /В коммите плана правка кода \(src\/Real\.java\)/);
+  assert.deepEqual(listChanges(p.openspecChanges).find((x) => x.name === 'kept').mcfly.plan_code, ['src/Real.java']);
+});

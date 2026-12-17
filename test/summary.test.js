@@ -748,7 +748,7 @@ test('0.28.8 (F82): пересказ прогона без изменений в
   const PLAIN = (i) => `## Простыми словами\nЧто сделано: прогон ${i} подробно.\nЗачем: польза ${i}.\nЧто дальше: шаг ${i}.\n`;
   for (const [i, h] of [[1, 1], [2, 3], [3, 5]]) { run(p, { id: `20261001-0${h}00`, slot: `0${h}:00`, status: 'ok', started_at: at(h).toISOString(), ended_at: at(h, 30).toISOString() }); report(p, `20261001-0${h}00`, PLAIN(i)); }
   commitAt('src/app.js', at(1, 10)); // 01:00 — код продукта
-  commitAt('mcfly/progress.md', at(3, 35)); commitAt('openspec/changes/x/proposal.md', at(3, 20)); // 03:00 — только служебное и план
+  commitAt('mcfly/progress.md', at(3, 35)); commitAt('openspec/changes/x/proposal.md', at(3, 20)); commitAt('design/samples/x/01-light.png', at(3, 22)); // 03:00 — только служебное, план и его образцы (0.28.9, F83)
   commitAt('src/late.js', at(4, 50)); // после окна прогона 03:00 (конец + 10 минут) — не его
   appendMetric(p, { type: 'event', at: at(3, 20).toISOString(), run_id: '20261001-0300', key: 'changes_proposed', value: 1, change: 'x' });
   appendMetric(p, { type: 'event', at: at(5, 20).toISOString(), run_id: '20261001-0500', key: 'tasks_done', value: 2, change: '' }); // 05:00 — задачи закрыты

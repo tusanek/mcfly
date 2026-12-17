@@ -60,7 +60,12 @@ export function approvalDeadline(change, cfg) {
 export function isAutoApprovable(change, cfg) { return !change.mcfly.idea && !change.mcfly.held && !change.mcfly.condense && !change.mcfly.plan_code?.length && autoDefault(cfg, change.mcfly.category || 'spec'); }
 /** Строка о сжатии требования для карточки одобрения (0.26.0): « — сжатие требования «X»: было N знаков, станет M» или ''. */
 /** 0.28.5 (F19): код вне openspec в коммитах плана — пометка в метаданных и строка для владельца. */
-export function markPlanCode(change, files) { return writeMeta(change, { ...change.mcfly, plan_code: files }); }
+// 0.28.9: пометка пересчитывается при каждом запросе — пустой список снимает прежнюю (ложную или уже убранную) пометку
+export function markPlanCode(change, files) {
+  if (files.length) return writeMeta(change, { ...change.mcfly, plan_code: files });
+  if (!('plan_code' in change.mcfly)) return change;
+  const { plan_code: _, ...rest } = change.mcfly; return writeMeta(change, rest);
+}
 export const planCodeNote = (change) => { const f = change.mcfly.plan_code || []; return f.length ? ` — ⚠️ в коммите плана уже правка кода в main: ${f.slice(0, 3).join(', ')}${f.length > 3 ? ` и ещё ${f.length - 3}` : ''}` : ''; };
 export const condenseNote = (change) => { const k = change.mcfly.condense; return k?.name ? ` — сжатие требования «${k.name}» (${k.area}): было ${k.before} знаков, станет ${k.after}, поведение не меняется` : ''; };
 /** Авто-одобряет просроченные pending-изменения (кроме категорий без auto_default). */
