@@ -84,27 +84,37 @@ export function shiftBranches(projectDir) {
 export function branchSha(projectDir, branch) { return git(projectDir, ['rev-parse', '--short=7', branch])?.trim() || null; }
 
 /**
+ * 0.28.9 (F83): не код продукта — openspec/, mcfly/ и образцы плана: design/samples/telegram-chat.html (mcfly samples template),
+ * design/samples/<изменение>/NN.html и картинки PNG/JPG (mcfly samples shoot). Прочее в design/samples/ (скрипты и т. п.) — код:
+ * иначе через эту папку код попадал бы в main мимо владельца и ревью.
+ */
+const SAMPLE_FILE = /^design\/samples\/(telegram-chat\.html|[^/]+\/(\d+\.html|[^/]+\.(png|jpe?g)))$/i;
+export const notProductFile = (f) => /^(openspec|mcfly)\//.test(f) || SAMPLE_FILE.test(f);
+
+/**
  * 0.28.5 (F19): файлы вне openspec/ и mcfly/ в коммитах плана — коммитах, которые трогали openspec/changes/<имя>.
  * Такой код попадает в main с планом, до разработчика и ревью: план ждёт владельца, ревьюер проверяет и эти файлы.
  */
 export function planCodeFiles(projectDir, name) {
-  const shas = (git(projectDir, ['log', '--format=%H', '--', `openspec/changes/${name}`]) || '').split('\n').filter(Boolean);
+  // 0.28.9: null — git не ответил; тогда прежняя пометка остаётся (пустой список её снял бы)
+  const log = git(projectDir, ['log', '--format=%H', '--', `openspec/changes/${name}`]);
+  if (log === null) return null;
   const out = new Set();
-  for (const sha of shas) {
-    for (const f of (git(projectDir, ['show', '--name-only', '--format=', sha]) || '').split('\n').filter(Boolean)) {
-      if (!/^(openspec|mcfly)\//.test(f)) out.add(f);
-    }
+  for (const sha of log.split('\n').filter(Boolean)) {
+    const files = git(projectDir, ['show', '--name-only', '--format=', sha]);
+    if (files === null) return null;
+    for (const f of files.split('\n').filter(Boolean)) if (!notProductFile(f)) out.add(f);
   }
   return [...out].sort();
 }
 
 /**
- * 0.28.8 (F82): файлы вне openspec/ и mcfly/, которые меняли коммиты текущей ветки (по первому родителю, слияния — целиком)
+ * 0.28.8 (F82): файлы продукта (не notProductFile), которые меняли коммиты текущей ветки (по первому родителю, слияния — целиком)
  * с датой в [since, until]. null — git не ответил (не репозиторий и т. п.): тогда о работе прогона судить нельзя.
  */
 export function productFilesBetween(projectDir, since, until) {
   const out = git(projectDir, ['log', 'HEAD', '--first-parent', '--diff-merges=first-parent', '--name-only', '--format=',
     `--since=${new Date(since).toISOString()}`, `--until=${new Date(until).toISOString()}`]);
   if (out === null) return null;
-  return [...new Set(out.split('\n').filter((f) => f && !/^(openspec|mcfly)\//.test(f)))].sort();
+  return [...new Set(out.split('\n').filter((f) => f && !notProductFile(f)))].sort();
 }
