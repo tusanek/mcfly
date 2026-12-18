@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import './helpers.js'; // личные записи стендов — во временной папке, не в ~/.config/mcfly
 import { paths } from '../src/state.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { weeklyData } from '../src/weekly.js';
