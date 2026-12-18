@@ -42,7 +42,7 @@ test('0.18.0: нет папки в основном каталоге — код 
   assert.match((await quiet(['worktree', 'link', '--project', dir])).out, /Это основной каталог проекта/);
   const plain = project([]);
   const none = await quiet(['worktree', 'link', '--project', plain.wt]);
-  assert.equal(none.code, 0); assert.match(none.out, /Общих папок нет/);
+  assert.equal(none.code, 0); assert.match(none.out, /Общих папок нет/); assert.doesNotMatch(none.out, /без --force/, 'ссылок нет — подсказки нет');
 });
 
 /** Запуск из каталога cwd с MCFLY_PROJECT_DIR, как в прогоне: runner кладёт туда основной каталог. */
@@ -109,6 +109,7 @@ test('0.26.24 (F79): копия со ссылками от mcfly worktree link �
   const { dir, wt } = project(['miniapp/node_modules']);
   const r = await quiet(['worktree', 'link', '--project', wt]);
   assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Копию удаляй обычным git worktree remove .*без --force/, '0.29.8 (F90): подсказка об удалении в выводе');
   git(dir, 'worktree', 'remove', wt);
   assert.ok(!fs.existsSync(wt), 'копия удалена');
   assert.ok(fs.existsSync(path.join(dir, 'miniapp', 'node_modules', '.bin', 'tsc')), 'папка зависимостей основного каталога цела');
@@ -130,6 +131,7 @@ test('0.28.11 (F86): worktree link подключает android/local.properties
   assert.equal(git(wt, 'status', '--porcelain').trim(), '', 'ссылка не видна git');
   const again = await quiet(['worktree', 'link', '--project', wt]);
   assert.equal(again.code, 0, again.out); assert.doesNotMatch(again.out, /Подключены настройки/);
+  assert.match(again.out, /без --force/, 'подсказка и при повторе, когда ссылки уже есть');
   git(dir, 'worktree', 'remove', wt); assert.ok(!fs.existsSync(wt), 'копия удаляется без --force');
   assert.ok(fs.existsSync(path.join(dir, 'android', 'local.properties')), 'файл основного каталога цел');
 });
