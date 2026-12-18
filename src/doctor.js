@@ -12,6 +12,7 @@ import { vpnStatus } from './vpn.js';
 import { isTrusted, hasActions } from './actions.js';
 import { mainBranchIssue, OBSOLETE_DENY } from './init.js';
 import { unsharedDeps } from './worktree.js';
+import { findSdk } from './emulator.js';
 import { findBrowser } from './shoot.js';
 import { labelFor, runLaunchctl } from './schedule.js';
 import { readPower, powerChecks } from './power.js';
@@ -20,7 +21,7 @@ import { commandsTrusted, withTrustedBins, UNTRUSTED_COMMANDS } from './trust.js
 
 function ver(bin, args = ['--version']) { const r = spawnSync(bin, args, { encoding: 'utf8' }); return r.status === 0 ? String(r.stdout || r.stderr).trim().split('\n')[0] : null; }
 
-export function doctor({ projectDir, probe = false, log = console.log, launchctl = runLaunchctl, power = process.platform === 'darwin' ? readPower : null, video = videoProblems }) {
+export function doctor({ projectDir, probe = false, log = console.log, launchctl = runLaunchctl, power = process.platform === 'darwin' ? readPower : null, video = videoProblems, env = process.env, home = os.homedir() }) {
   const p = paths(projectDir); loadEnv(projectDir);
   const checks = [];
   const add = (ok, label, hint = '') => checks.push({ ok: !!ok, label, hint });
@@ -93,6 +94,16 @@ export function doctor({ projectDir, probe = false, log = console.log, launchctl
     // 0.19.3: зависимости, которых не будет в worktree команды: проверки там не запустить
     const u = unsharedDeps(projectDir, cfg.worktree.shared);
     if (u.length) add(false, `папки зависимостей не подключаются в worktree команды: ${u.join(', ')}`, 'добавьте нужные в worktree.shared (mcfly/config.yaml)');
+  }
+  if (cfg?.emulator?.avd) {
+    // 0.29.0 (F84): эмулятор из emulator.avd — есть SDK с emulator и adb, и такой эмулятор в нём заведён
+    const sdk = findSdk({ env, mainDir: projectDir, home });
+    if (!sdk) add(false, 'эмулятор Android: не найден Android SDK с emulator и platform-tools/adb', 'поставьте SDK или укажите ANDROID_HOME (или sdk.dir в local.properties)');
+    else {
+      const r = spawnSync(path.join(sdk, 'emulator', 'emulator'), ['-list-avds'], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, ...env } });
+      const avds = String(r.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      add(avds.includes(cfg.emulator.avd), `эмулятор Android ${cfg.emulator.avd}${avds.includes(cfg.emulator.avd) ? ` (SDK ${sdk})` : ' не найден в emulator -list-avds'}`, `заведите его в Android Studio или исправьте emulator.avd; есть: ${avds.join(', ') || 'ни одного'}`);
+    }
   }
   const branch = mainBranchIssue(projectDir);
   if (exists(path.join(projectDir, '.git'))) add(!branch, 'ветка main в проекте', branch.replace(/^В проекте нет ветки main — /, ''));

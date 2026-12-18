@@ -10,6 +10,10 @@
       "Bash(mcfly stand start)",
       "Bash(mcfly stand start --project *)",
       "Bash(mcfly stand stop)",
+      "Bash(mcfly emulator start)",
+      "Bash(mcfly emulator start --project *)",
+      "Bash(mcfly emulator stop)",
+      "Bash(mcfly emulator stop --project *)",
       "Bash(mcfly dweller done)",
       "Bash(mcfly worktree link)",
       "Bash(mcfly worktree link --project *)"

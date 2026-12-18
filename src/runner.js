@@ -26,6 +26,7 @@ import { pendingFindings } from './findings.js';
 import { ideasView, ideasKeyboard } from './overview.js';
 import { dirtyFiles, teamWorktrees, branchProgress, changedTrackedFiles } from './git.js';
 import { standStopAll } from './stand.js';
+import { emulatorStopAll, findSdk } from './emulator.js';
 import { commandsTrusted, UNTRUSTED_COMMANDS, untrustedRun, binsUntrusted } from './trust.js';
 import { ensureDir, writeJson, appendText, readJson, readText, runId as makeRunId, fmtLocal, fmtShort, fmtDuration, pad2, truncate } from './util.js';
 
@@ -467,6 +468,8 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     }
     // 0.22.0: стенд, который команда забыла остановить, не живёт после прогона; 0.23.4 (F44) — все стенды всех каталогов
     { const n = standStopAll({ logsDir: p.logs }); if (n) event(`🧹 стенд${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
+    // 0.29.0 (F84): эмуляторы mcfly не живут после прогона
+    { const n = emulatorStopAll({ logsDir: p.logs, sdk: findSdk({ mainDir: projectDir }) }); if (n) event(`🧹 эмулятор${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
     logStream.end(); eventsStream.end();
     const fallback = writeFallbackSummary({ projectDir, runDir, id, started, resultText: parsed.resultText || parsed.errorText });
     // 0.28.2: отказы разрешений — в отчёт прогона от mcfly: субагент мог промолчать о них в ответе лиду

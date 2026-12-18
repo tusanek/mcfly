@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG } from '../src/config.js';
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -21,8 +22,11 @@ const alive = () => { try { process.kill(Number(fs.readFileSync(path.join(sdk, '
 if (a.includes('getprop')) { if (!alive()) { console.error("adb: device 'emulator-" + port + "' not found"); process.exit(1); } console.log('1'); }
 if (a.includes('emu') && a.includes('kill')) { try { process.kill(Number(fs.readFileSync(path.join(sdk, 'emu-' + port + '.pid'), 'utf8')), 'SIGTERM'); } catch {} }
 `;
+// Фальшивый SDK — не во временной папке: SDK из /tmp mcfly не запускает (туда пишут агенты)
+const SDK_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '.fake-sdk');
+test.after(() => fs.rmSync(SDK_ROOT, { recursive: true, force: true }));
 export function fakeSdk() {
-  const sdk = tmp('mcfly-sdk-');
+  fs.mkdirSync(SDK_ROOT, { recursive: true }); fs.writeFileSync(path.join(SDK_ROOT, 'package.json'), '{"type":"commonjs"}'); const sdk = fs.mkdtempSync(path.join(SDK_ROOT, 'sdk-'));
   for (const [d, f, body] of [['emulator', 'emulator', EMU], ['platform-tools', 'adb', ADB]]) {
     fs.mkdirSync(path.join(sdk, d)); fs.writeFileSync(path.join(sdk, d, f), body, { mode: 0o755 });
   }
@@ -33,17 +37,42 @@ const waitDead = async (pid) => { for (let i = 0; i < 40 && alive(pid); i += 1) 
 const cfgWith = (emulator) => ({ ...DEFAULT_CONFIG, emulator: { avd: 'test_avd', ready_seconds: 20, ...emulator } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50)));
 
-test('findSdk: ANDROID_HOME, затем local.properties, затем ~/Library/Android/sdk; без emulator или adb — пропуск', async () => {
+test('findSdk: ANDROID_HOME, ANDROID_SDK_ROOT, затем ~/Library/Android/sdk; неполный SDK — пропуск', async () => {
   const { findSdk } = await import('../src/emulator.js');
-  const sdk = fakeSdk(); const main = tmp('mcfly-main-'); const home = tmp('mcfly-home-');
+  const sdk = fakeSdk(); const sdk2 = fakeSdk(); const main = tmp('mcfly-main-'); const home = tmp('mcfly-home-');
   assert.equal(findSdk({ env: { ANDROID_HOME: sdk }, mainDir: main, home }), sdk);
-  const half = tmp('mcfly-half-'); fs.mkdirSync(path.join(half, 'emulator')); fs.writeFileSync(path.join(half, 'emulator', 'emulator'), '');
-  fs.mkdirSync(path.join(main, 'android')); fs.writeFileSync(path.join(main, 'android', 'local.properties'), `# машина\nsdk.dir=${sdk}\n`);
-  assert.equal(findSdk({ env: { ANDROID_HOME: half }, mainDir: main, home }), sdk, 'неполный SDK пропускается');
-  fs.rmSync(path.join(main, 'android'), { recursive: true });
+  const half = fakeSdk(); fs.rmSync(path.join(half, 'platform-tools'), { recursive: true });
+  assert.equal(findSdk({ env: { ANDROID_HOME: half, ANDROID_SDK_ROOT: sdk2 }, mainDir: main, home }), sdk2, 'неполный SDK пропускается');
   assert.equal(findSdk({ env: {}, mainDir: main, home }), null);
   fs.mkdirSync(path.join(home, 'Library', 'Android'), { recursive: true }); fs.symlinkSync(sdk, path.join(home, 'Library', 'Android', 'sdk'));
   assert.equal(findSdk({ env: {}, mainDir: main, home }), path.join(home, 'Library', 'Android', 'sdk'));
+});
+
+test('findSdk: SDK из local.properties проекта, внутри проекта или во временной папке — не запускаем (туда пишут агенты)', async () => {
+  const { findSdk } = await import('../src/emulator.js');
+  const main = tmp('mcfly-main-'); const home = tmp('mcfly-home-');
+  const inside = path.join(main, 'sdk'); fs.cpSync(fakeSdk(), inside, { recursive: true });
+  fs.mkdirSync(path.join(main, 'android')); fs.writeFileSync(path.join(main, 'android', 'local.properties'), `sdk.dir=${fakeSdk()}\n`);
+  assert.equal(findSdk({ env: {}, mainDir: main, home }), null, 'local.properties не источник');
+  assert.equal(findSdk({ env: { ANDROID_HOME: inside }, mainDir: main, home }), null, 'SDK внутри проекта');
+  const inTmp = tmp('mcfly-tmp-sdk-'); fs.cpSync(fakeSdk(), inTmp, { recursive: true });
+  assert.equal(findSdk({ env: { ANDROID_HOME: inTmp }, mainDir: main, home }), null, 'SDK во временной папке');
+  fs.mkdirSync(path.join(home, 'Library', 'Android'), { recursive: true }); fs.symlinkSync(inTmp, path.join(home, 'Library', 'Android', 'sdk'));
+  assert.equal(findSdk({ env: {}, mainDir: main, home }), null, 'ссылка во временную папку');
+});
+
+test('запись на процесс, который не эмулятор (или порт вне 5554–5584), — stop и stopAll его не трогают', async () => {
+  const { emulatorStop, emulatorStopAll } = await import('../src/emulator.js');
+  const { spawn } = await import('node:child_process'); const { procInfo } = await import('../src/stand.js');
+  const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-');
+  const victim = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); victim.unref();
+  await new Promise((r) => setTimeout(r, 200));
+  const crypto = await import('node:crypto'); const key = crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8);
+  const write = (port) => fs.writeFileSync(path.join(logsDir, `emulator-${key}.pid`), JSON.stringify({ pid: victim.pid, started: procInfo(victim.pid).started, port, dir, avd: 'x' }));
+  write(5554); assert.equal(emulatorStop({ logsDir, dir }).stopped, false);
+  write(5554); assert.equal(emulatorStopAll({ logsDir }), 0);
+  assert.ok(alive(victim.pid), 'чужой процесс жив');
+  process.kill(-victim.pid, 'SIGTERM');
 });
 
 test('emulatorStart без emulator.avd или без SDK — отказ «эмулятор не настроен»', async () => {
@@ -106,4 +135,57 @@ test('запись с чужим временем запуска — stop и sto
   assert.equal(emulatorStopAll({ logsDir, sdk }), 0);
   assert.ok(alive(r.pid), 'чужой процесс не тронут');
   process.kill(-r.pid, 'SIGTERM');
+});
+
+// Задача 2: настройка, команда, doctor, разрешения
+test('config: умолчание emulator { avd: "", ready_seconds: 180 }; имя с пробелом или «;» и ready_seconds 0 — ошибки', async () => {
+  const { parseConfig } = await import('../src/config.js');
+  assert.deepEqual(DEFAULT_CONFIG.emulator, { avd: '', ready_seconds: 180 });
+  assert.equal(parseConfig('project: x\nemulator:\n  avd: pixel_api37\n').emulator.avd, 'pixel_api37');
+  assert.throws(() => parseConfig('project: x\nemulator:\n  avd: "bad name;rm"\n'), /emulator\.avd/);
+  assert.throws(() => parseConfig('project: x\nemulator:\n  ready_seconds: 0\n'), /emulator\.ready_seconds/);
+});
+
+const quiet = async (argv, env) => {
+  const { main } = await import('../src/cli.js');
+  const o = console.log, e = console.error, saved = { ...process.env }; const out = []; const cwd = process.cwd();
+  console.log = (...a) => out.push(a.join(' ')); console.error = (...a) => out.push(a.join(' ')); Object.assign(process.env, env);
+  if (env.CWD) process.chdir(env.CWD);
+  try { return { code: await main(argv), out: out.join('\n') }; } finally { process.chdir(cwd); console.log = o; console.error = e; for (const k of Object.keys(env)) if (k in saved) process.env[k] = saved[k]; else delete process.env[k]; }
+};
+
+test('mcfly emulator start/stop из worktree: запись в mcfly/logs основного каталога, ответ с ANDROID_SERIAL; без emulator.avd — отказ', async () => {
+  const { bareProject, gitRepo, git, tmpDir } = await import('./helpers.js');
+  const { paths } = await import('../src/state.js');
+  const dir = gitRepo(bareProject()); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'p');
+  const wt = path.join(tmpDir('wt-'), 'agent-1'); git(dir, 'worktree', 'add', '-q', '-b', 'worktree-agent-1', wt);
+  const sdk = fakeSdk(); const env = { ANDROID_HOME: sdk, MCFLY_PROJECT_DIR: '', CWD: wt };
+  const no = await quiet(['emulator', 'start', '--project', wt], env);
+  assert.equal(no.code, 1); assert.match(no.out, /эмулятор не настроен.*владелец/);
+  fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), 'project: demo\nemulator:\n  avd: test_avd\n  ready_seconds: 20\n');
+  const r = await quiet(['emulator', 'start', '--project', wt], env);
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /ANDROID_SERIAL=emulator-\d+/); assert.match(r.out, /mcfly emulator stop/);
+  assert.ok(fs.readdirSync(paths(dir).logs).some((n) => /^emulator-[0-9a-f]{8}\.pid$/.test(n)), 'запись — в logs основного каталога');
+  const s = await quiet(['emulator', 'stop', '--project', wt], env);
+  assert.equal(s.code, 0, s.out); assert.match(s.out, /остановлен/);
+  const other = gitRepo(bareProject());
+  const bad = await quiet(['emulator', 'start', '--project', other], { ...env, MCFLY_PROJECT_DIR: dir });
+  assert.equal(bad.code, 1); assert.match(bad.out, /другого репозитория/);
+});
+
+test('doctor: emulator.avd задан — нет SDK → ✗; AVD нет в -list-avds → ✗; есть → ✓', async () => {
+  const { doctor } = await import('../src/doctor.js');
+  const { bareProject } = await import('./helpers.js');
+  const dir = bareProject(); const sdk = fakeSdk(); const home = tmp('mcfly-home-');
+  const run = (avd, env) => { fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), `project: demo\nemulator:\n  avd: ${avd}\n`); return doctor({ projectDir: dir, log: () => {}, env, home }).filter((c) => /эмулятор/i.test(c.label)); };
+  assert.ok(run('test_avd', {}).some((c) => !c.ok && /Android SDK/.test(c.label)));
+  assert.ok(run('other_avd', { ANDROID_HOME: sdk }).some((c) => !c.ok && /other_avd/.test(c.label)));
+  assert.ok(run('test_avd', { ANDROID_HOME: sdk }).every((c) => c.ok));
+  fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), 'project: demo\n');
+  assert.deepEqual(doctor({ projectDir: dir, log: () => {}, env: {}, home }).filter((c) => /эмулятор/i.test(c.label)), [], 'без настройки — не проверяем');
+});
+
+test('templates/settings.json разрешает mcfly emulator start/stop и с --project', () => {
+  const allow = JSON.parse(fs.readFileSync(new URL('../templates/settings.json', import.meta.url), 'utf8')).permissions.allow;
+  for (const r of ['Bash(mcfly emulator start)', 'Bash(mcfly emulator start --project *)', 'Bash(mcfly emulator stop)', 'Bash(mcfly emulator stop --project *)']) assert.ok(allow.includes(r), r);
 });

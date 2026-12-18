@@ -12,6 +12,7 @@
 - chain.js - цепочка прогонов: запас лимитов подписки, решение о следующем прогоне, автоодобрение.
 - vpn.js - проверка и включение системного VPN macOS.
 - stand.js - стенд для сверки вида: `mcfly stand start|stop`, сервер из stand.command; свой у каждого каталога работы (свой порт и файлы stand-<метка>.pid/.log).
+- emulator.js - эмулятор Android: `mcfly emulator start|stop`, имя из emulator.avd, SDK ищет сам; свой у каждого каталога работы (свой порт и файлы emulator-<метка>.pid/.log), готовность по sys.boot_completed.
 - trust.js - подтверждение владельцем run.allow и stand.command (`mcfly trust`).
 - dweller.js - житель: когда звать (просьба владельца, dweller.every_runs), шаг промпта лида, `mcfly dweller`.
 

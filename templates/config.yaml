@@ -107,6 +107,13 @@ worktree:
 #   port: 8791
 #   path: "/#tgWebAppData=x"   # адрес экрана после порта — с параметрами входа, если без них экран не грузится (0.23.6)
 
+# Эмулятор Android (0.29.0): агенты поднимают его командой mcfly emulator start и гасят mcfly emulator stop; после прогона mcfly гасит сам.
+# avd — имя эмулятора из emulator -list-avds (заводится в Android Studio). Свой у каждого каталога работы, запуск «только чтение».
+# Android SDK mcfly ищет сам: ANDROID_HOME, sdk.dir в local.properties, ~/Library/Android/sdk. mcfly trust не нужен.
+# emulator:
+#   avd: pixel_api36
+#   ready_seconds: 180   # сколько ждать полной загрузки
+
 # Действия владельца кнопками в Telegram (0.6.0) — по желанию; см. README «Действия владельца в Telegram»
 # actions:
 #   deploy:
