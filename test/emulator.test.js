@@ -189,3 +189,15 @@ test('templates/settings.json разрешает mcfly emulator start/stop и с
   const allow = JSON.parse(fs.readFileSync(new URL('../templates/settings.json', import.meta.url), 'utf8')).permissions.allow;
   for (const r of ['Bash(mcfly emulator start)', 'Bash(mcfly emulator start --project *)', 'Bash(mcfly emulator stop)', 'Bash(mcfly emulator stop --project *)']) assert.ok(allow.includes(r), r);
 });
+
+test('ссылки на месте журнала и записи эмулятора в mcfly/logs не ведут mcfly к чужим файлам', async () => {
+  const { emulatorStart, emulatorStop } = await import('../src/emulator.js');
+  const crypto = await import('node:crypto');
+  const sdk = fakeSdk(); const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-'); const outside = tmp('mcfly-victim-');
+  const key = crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8);
+  for (const ext of ['log', 'pid']) { fs.writeFileSync(path.join(outside, ext), 'keep'); fs.symlinkSync(path.join(outside, ext), path.join(logsDir, `emulator-${key}.${ext}`)); }
+  const r = await emulatorStart({ cfg: cfgWith(), dir, mainDir: dir, logsDir, env: { ...process.env, ANDROID_HOME: sdk }, sleep });
+  assert.ok(!r.error, r.error);
+  for (const ext of ['log', 'pid']) assert.equal(fs.readFileSync(path.join(outside, ext), 'utf8'), 'keep', `чужой файл ${ext} не тронут`);
+  emulatorStop({ logsDir, dir, sdk }); await waitDead(r.pid);
+});

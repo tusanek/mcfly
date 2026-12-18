@@ -18,6 +18,13 @@ const key = (dir) => crypto.createHash('sha1').update(path.resolve(dir)).digest(
 const files = (logsDir, dir) => ({ pid: path.join(logsDir, `emulator-${key(dir)}.pid`), log: path.join(logsDir, `emulator-${key(dir)}.log`) });
 const tools = (sdk) => ({ emulator: path.join(sdk, 'emulator', 'emulator'), adb: path.join(sdk, 'platform-tools', 'adb') });
 const serialOf = (port) => `emulator-${port}`;
+/** Открыть файл в mcfly/logs на запись, не следуя по ссылке: туда пишут агенты, ссылка на этом месте вела бы к чужому файлу. */
+function openOwn(file) {
+  try { if (fs.lstatSync(file).isSymbolicLink()) fs.rmSync(file); } catch {}
+  const c = fs.constants;
+  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_NOFOLLOW, 0o644);
+}
+const writeOwn = (file, data) => { const fd = openOwn(file); try { fs.writeSync(fd, data); } finally { fs.closeSync(fd); } };
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const within = (p, dir) => { const d = dir && real(dir); return !!d && (p === d || p.startsWith(d + path.sep)); };
@@ -73,14 +80,14 @@ export async function emulatorStart({ cfg, dir, mainDir, logsDir, env = process.
   for (let p = FIRST_PORT; p <= LAST_PORT; p += 2) if (!taken.has(p) && !(await portOpen(p)) && !(await portOpen(p + 1))) { port = p; break; }
   if (!port) return { error: `нет свободного порта для эмулятора: ${FIRST_PORT}–${LAST_PORT + 1} заняты` };
   const serial = serialOf(port);
-  fs.writeFileSync(f.pid, JSON.stringify({ pid: 0, port, dir, avd, reserved_at: t }));
-  const out = fs.openSync(f.log, 'w');
+  writeOwn(f.pid, JSON.stringify({ pid: 0, port, dir, avd, reserved_at: t }));
+  const out = openOwn(f.log);
   const args = ['-avd', avd, '-port', String(port), '-no-window', '-no-audio', '-no-snapshot', '-no-boot-anim', '-read-only'];
   const child = spawn(tools(sdk).emulator, args, { cwd: dir, detached: true, stdio: ['ignore', out, out], env });
   fs.closeSync(out);
   let exited = false; child.on('exit', () => { exited = true; }); child.on('error', () => { exited = true; });
   child.unref();
-  fs.writeFileSync(f.pid, JSON.stringify({ pid: child.pid, started: procInfo(child.pid)?.started || '', port, dir, avd }));
+  writeOwn(f.pid, JSON.stringify({ pid: child.pid, started: procInfo(child.pid)?.started || '', port, dir, avd }));
   const wait = cfg.emulator.ready_seconds;
   for (let i = 0; i < Math.ceil((wait * 1000) / CHECK_MS); i += 1) {
     await sleep(CHECK_MS);
