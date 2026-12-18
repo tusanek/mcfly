@@ -255,3 +255,55 @@ test('тексты для владельца не советуют sdk.dir в lo
 test('правила ролей: mcfly emulator start — с увеличенным сроком команды (агент обрывает команду через 2 минуты)', () => {
   for (const f of ['agents/devops.md', 'agents/tester.md', 'agents/developer.md', 'agents/user.md', 'agents/dweller.md', 'skills/mcfly-process/SKILL.md']) assert.match(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /mcfly emulator start[^\n]*timeout[^\n]*600000/, f);
 });
+
+// 0.29.5 (F88): русский текст на эмулятор — через буфер обмена эмулятора (канал управления gRPC) и клавишу «Вставить»
+test('emulatorType: текст в буфер по каналу управления с ключом из файла запуска, затем «Вставить» через adb -s', async () => {
+  const http2 = await import('node:http2');
+  const { emulatorStart, emulatorStop, emulatorType } = await import('../src/emulator.js');
+  const sdk = fakeSdk(); const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-'); const env = { ...process.env, ANDROID_HOME: sdk };
+  assert.match((await emulatorType({ logsDir, dir, text: 'а', sdk, dirs: [] })).error, /не запущен/);
+  const r = await emulatorStart({ cfg: cfgWith(), dir, mainDir: dir, logsDir, env, sleep });
+  assert.ok(!r.error, r.error);
+  const grpc = r.port + 3000;
+  assert.match(fs.readFileSync(path.join(sdk, 'emulator.args'), 'utf8'), new RegExp(`-read-only -grpc ${grpc} -grpc-use-token`));
+  const running = tmp('mcfly-running-');
+  assert.match((await emulatorType({ logsDir, dir, text: 'а', sdk, dirs: [running] })).error, /ключ/);
+  // файл запуска другого эмулятора (другой порт) ключ не даёт
+  fs.writeFileSync(path.join(running, 'pid_1.ini'), `port.serial=${r.port + 2}\ngrpc.port=${grpc + 2}\ngrpc.token=other\n`);
+  fs.writeFileSync(path.join(running, 'pid_2.ini'), `avd.name=test_avd\nport.serial=${r.port}\nport.adb=${r.port + 1}\ngrpc.token=secret-key\ngrpc.port=${grpc}\n`);
+  const got = [];
+  const server = http2.createServer(); server.on('stream', (s, h) => {
+    const chunks = []; s.on('data', (d) => chunks.push(d));
+    s.on('end', () => { got.push({ path: h[':path'], auth: h.authorization, body: Buffer.concat(chunks) }); s.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true }); s.on('wantTrailers', () => s.sendTrailers({ 'grpc-status': '0' })); s.end(Buffer.from([0, 0, 0, 0, 0])); });
+  });
+  await new Promise((res) => server.listen(grpc, '127.0.0.1', res));
+  try {
+    const text = 'Привет, ёлка! «Тест» ' + 'я'.repeat(80); // длиннее 127 байт — длина в protobuf из двух байт
+    const t = await emulatorType({ logsDir, dir, text, sdk, dirs: [running] });
+    assert.ok(!t.error, t.error); assert.equal(t.serial, r.serial); assert.equal(t.chars, [...text].length);
+    assert.equal(got.length, 1); assert.equal(got[0].path, '/android.emulation.control.EmulatorController/setClipboard');
+    assert.equal(got[0].auth, 'Bearer secret-key');
+    const b = got[0].body; assert.equal(b[0], 0); assert.equal(b.readUInt32BE(1), b.length - 5);
+    const msg = b.subarray(5); const len = (msg[1] & 127) | (msg[2] << 7);
+    assert.equal(msg[0], 0x0a); assert.equal(msg.subarray(3).toString('utf8'), text); assert.equal(len, Buffer.byteLength(text));
+    assert.match(fs.readFileSync(path.join(sdk, 'adb.args'), 'utf8'), new RegExp(`-s ${r.serial} shell input keyevent 279`));
+  } finally { await new Promise((res) => server.close(res)); emulatorStop({ logsDir, dir, sdk }); }
+});
+
+test('emulatorType: эмулятор запущен до 0.29.5 (нет канала в записи) — просьба перезапустить; канал отказал — ошибка без «Вставить»', async () => {
+  const { emulatorStart, emulatorStop, emulatorType } = await import('../src/emulator.js');
+  const sdk = fakeSdk(); const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-'); const env = { ...process.env, ANDROID_HOME: sdk };
+  const r = await emulatorStart({ cfg: cfgWith(), dir, mainDir: dir, logsDir, env, sleep });
+  const f = path.join(logsDir, fs.readdirSync(logsDir).find((n) => /^emulator-[0-9a-f]{8}\.pid$/.test(n)));
+  const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  try {
+    const running = tmp('mcfly-running-');
+    fs.writeFileSync(path.join(running, 'pid_9.ini'), `port.serial=${r.port}\ngrpc.port=${rec.grpc}\ngrpc.token=k\n`);
+    // никто не слушает порт канала — ошибка, клавиша не нажата
+    const t = await emulatorType({ logsDir, dir, text: 'ё', sdk, dirs: [running] });
+    assert.match(t.error, /не принял текст/);
+    assert.doesNotMatch(fs.readFileSync(path.join(sdk, 'adb.args'), 'utf8'), /keyevent/);
+    delete rec.grpc; fs.writeFileSync(f, JSON.stringify(rec));
+    assert.match((await emulatorType({ logsDir, dir, text: 'ё', sdk, dirs: [running] })).error, /emulator stop, затем mcfly emulator start/);
+  } finally { rec.grpc = r.port + 3000; fs.writeFileSync(f, JSON.stringify(rec)); emulatorStop({ logsDir, dir, sdk }); }
+});

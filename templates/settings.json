@@ -14,6 +14,7 @@
       "Bash(mcfly emulator start --project *)",
       "Bash(mcfly emulator stop)",
       "Bash(mcfly emulator stop --project *)",
+      "Bash(mcfly emulator type *)",
       "Bash(mcfly dweller done)",
       "Bash(mcfly worktree link)",
       "Bash(mcfly worktree link --project *)"
@@ -21,6 +22,9 @@
     "deny": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
       "Bash(sudo *)",
       "Bash(ssh *)",
       "Bash(scp *)",
@@ -31,7 +35,12 @@
       "Edit(./mcfly/config.yaml)",
       "Edit(./mcfly/.env)",
       "Read(./.env)",
-      "Edit(./.env)"
+      "Edit(./.env)",
+      "Read(//**/.env)",
+      "Edit(//**/.env)",
+      "Read(//**/.env.*)",
+      "Edit(//**/.env.*)",
+      "Edit(//**/mcfly/config.yaml)"
     ]
   }
 }

@@ -93,6 +93,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   dweller request [--text …] | done | status    житель: пройти весь продукт как владелец в ближайший прогон
   stand start [--project <каталог>] | stop     стенд для сверки вида: сервер из stand.command (порт stand.port), остановка
   emulator start|stop [--project <каталог>]    эмулятор Android из emulator.avd: запуск без окна до полной загрузки (ответ — ANDROID_SERIAL), остановка
+  emulator type "<текст>" [--project <каталог>]  вставить текст (и русский) в поле с курсором на эмуляторе этого каталога
   samples shoot <изменение> [--light] [--project <каталог>]   снять картинки образцов design/samples/<изменение>/NN.html → NN-light.png, NN-dark.png (--light или samples.dark: false — без тёмной)
   worktree link                                 в своём worktree: ссылки на общие папки основного каталога (worktree.shared, например node_modules)
   finding add --text <t> [--evidence <t>]        находка для доработки самого mcfly (не проекта); владелец решает в боте, передавать ли
@@ -652,7 +653,7 @@ export async function main(argv) {
     }
     case 'emulator': {
       // 0.29.0 (F84): эмулятор Android — запускает mcfly (субагенту фоновый запуск отклоняют), свой у каждого каталога работы
-      const { emulatorStart, emulatorStop, findSdk } = await import('./emulator.js');
+      const { emulatorStart, emulatorStop, emulatorType, findSdk } = await import('./emulator.js');
       const { mainCheckout } = await import('./shift-git.js');
       const base = hereDir(values, projectDir);
       const mine = gitCommon(process.cwd());
@@ -661,7 +662,15 @@ export async function main(argv) {
       const mcfg = loadConfig(paths(main).config);
       const others = (list) => (list.length ? ` Эмуляторы других каталогов не тронуты: ${list.map((e) => `${e.dir || '?'} (${e.serial})`).join(', ')}.` : '');
       if (sub === 'stop') { const r = emulatorStop({ logsDir, dir: base, sdk: findSdk({ mainDir: main }) }); log(`${r.stopped ? `Эмулятор каталога ${base} остановлен (${r.serial}).` : `Эмулятор из каталога ${base} не был запущен.`}${others(r.others)}`); return 0; }
-      if (sub !== 'start') { console.error('mcfly emulator start [--project <каталог>] | stop'); return 1; }
+      if (sub === 'type') {
+        // 0.29.5 (F88): adb shell input text не печатает кириллицу — текст идёт через буфер обмена эмулятора
+        const text = rest.join(' ');
+        if (!text) { console.error('mcfly emulator type "<текст>" [--project <каталог>] — текст вставится в поле, где стоит курсор'); return 1; }
+        const r = await emulatorType({ logsDir, dir: base, text, sdk: findSdk({ mainDir: main }) });
+        if (r.error) { console.error(`${r.error}.`); return 1; }
+        log(`Вставлено в поле с курсором на ${r.serial}: ${r.chars} знаков. Проверь экран — вставка идёт в позицию курсора и не заменяет текст поля.`); return 0;
+      }
+      if (sub !== 'start') { console.error('mcfly emulator start [--project <каталог>] | stop | type "<текст>"'); return 1; }
       const r = await emulatorStart({ cfg: mcfg, dir: base, mainDir: main, logsDir });
       if (r.error) { console.error(`${r.error}. Скажи лиду: это попадёт в отчёт.`); return 1; }
       log(`${r.already ? 'Эмулятор этого каталога уже запущен' : 'Эмулятор загружен'}: ANDROID_SERIAL=${r.serial} (${mcfg.emulator.avd}, журнал ${r.log}). Указывай его в adb (adb -s ${r.serial} …) и в сборке (ANDROID_SERIAL=${r.serial} ./gradlew …), чтобы не задеть подключённый телефон. Эмулятор свой у этого каталога; закончил — mcfly emulator stop из этого же каталога.`);

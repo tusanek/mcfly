@@ -14,6 +14,13 @@ export function upsertSection(existing, section) {
 }
 /** 0.19.1: запреты, которые ставил прежний mcfly. Claude Code их не применяет (файлы защищает Edit(...)) и предупреждает о них на каждом claude -p. */
 export const OBSOLETE_DENY = ['Write(./mcfly/config.yaml)', 'Write(./mcfly/.env)', 'Write(./.env)'];
+/**
+ * 0.29.4: запреты, которых не было в прежних шаблонах. Правило вида Read(./.env) Claude Code считает от рабочего каталога агента,
+ * и агент в копии (worktree) читал и правил mcfly/.env основного каталога по полному пути, в том числе cat/grep через Bash.
+ * //** — путь от корня диска: файл закрыт из любой копии. .env.* закрывает и .env.example: исключение запрет не принимает.
+ */
+export const GUARD_DENY = ['Read(//**/.env)', 'Edit(//**/.env)', 'Read(//**/.env.*)', 'Edit(//**/.env.*)', 'Edit(//**/mcfly/config.yaml)',
+  'Bash(git push * --force*)', 'Bash(git push * -f*)', 'Bash(git push * +*)'];
 export function mergeSettings(existing, template) {
   const out = { ...template, ...existing, permissions: { ...(existing.permissions || {}) } }; // значения пользователя главнее шаблона
   const deny = [...new Set([...(existing.permissions?.deny || []), ...(template.permissions?.deny || [])])].filter((r) => !OBSOLETE_DENY.includes(r));

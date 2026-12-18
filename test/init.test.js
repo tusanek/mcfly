@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { init, upsertSection, mergeSettings, ensureGitignore } from '../src/init.js';
+import { GUARD_DENY, init, upsertSection, mergeSettings, ensureGitignore } from '../src/init.js';
 import { tmpDir } from './helpers.js';
 import { parseConfig } from '../src/config.js';
 
@@ -75,4 +75,12 @@ test('0.15.7: повторный init не перечисляет неизмен
   assert.deepEqual(r.created, []);
   assert.ok(!again.some((l) => /впишите токен бота/.test(l)), again.join('\n'));
   assert.ok(again.some((l) => /^Дальше: mcfly doctor/.test(l)), again.join('\n'));
+});
+
+test('шаблон закрывает .env и config.yaml из копий проекта и force push в любом месте команды (0.29.4)', () => {
+  const tpl = JSON.parse(fs.readFileSync(new URL('../templates/settings.json', import.meta.url), 'utf8'));
+  for (const rule of GUARD_DENY) assert.ok(tpl.permissions.deny.includes(rule), rule);
+  // прежние правила остаются: git push --force без аргументов перед флагом ловит только старый шаблон
+  for (const rule of ['Bash(git push --force*)', 'Read(./mcfly/.env)']) assert.ok(tpl.permissions.deny.includes(rule), rule);
+  assert.ok(tpl.permissions.allow.includes('Bash(mcfly emulator type *)'), 'ввод текста на эмулятор (0.29.5)');
 });
