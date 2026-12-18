@@ -18,11 +18,14 @@ const key = (dir) => crypto.createHash('sha1').update(path.resolve(dir)).digest(
 const files = (logsDir, dir) => ({ pid: path.join(logsDir, `emulator-${key(dir)}.pid`), log: path.join(logsDir, `emulator-${key(dir)}.log`) });
 const tools = (sdk) => ({ emulator: path.join(sdk, 'emulator', 'emulator'), adb: path.join(sdk, 'platform-tools', 'adb') });
 const serialOf = (port) => `emulator-${port}`;
-/** Открыть файл в mcfly/logs на запись, не следуя по ссылке: туда пишут агенты, ссылка на этом месте вела бы к чужому файлу. */
+/**
+ * Новый файл в mcfly/logs: туда пишут агенты, и ссылка (символическая или жёсткая) на этом месте вела бы к чужому файлу.
+ * Что лежит на месте — удаляем, файл создаём заново и только если места никто не занял (O_EXCL), по ссылке не переходим.
+ */
 function openOwn(file) {
-  try { if (fs.lstatSync(file).isSymbolicLink()) fs.rmSync(file); } catch {}
+  fs.rmSync(file, { force: true });
   const c = fs.constants;
-  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_NOFOLLOW, 0o644);
+  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW, 0o644);
 }
 const writeOwn = (file, data) => { const fd = openOwn(file); try { fs.writeSync(fd, data); } finally { fs.closeSync(fd); } };
 

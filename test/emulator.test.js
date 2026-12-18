@@ -195,9 +195,30 @@ test('ссылки на месте журнала и записи эмулято
   const crypto = await import('node:crypto');
   const sdk = fakeSdk(); const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-'); const outside = tmp('mcfly-victim-');
   const key = crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8);
-  for (const ext of ['log', 'pid']) { fs.writeFileSync(path.join(outside, ext), 'keep'); fs.symlinkSync(path.join(outside, ext), path.join(logsDir, `emulator-${key}.${ext}`)); }
+  // журнал — символическая ссылка, запись — жёсткая (та же файловая система): обе ведут к чужому файлу
+  fs.writeFileSync(path.join(outside, 'log'), 'keep'); fs.symlinkSync(path.join(outside, 'log'), path.join(logsDir, `emulator-${key}.log`));
+  fs.writeFileSync(path.join(logsDir, 'victim'), 'keep'); fs.linkSync(path.join(logsDir, 'victim'), path.join(logsDir, `emulator-${key}.pid`));
+  fs.copyFileSync(path.join(logsDir, 'victim'), path.join(outside, 'pid')); fs.rmSync(path.join(outside, 'pid')); fs.symlinkSync(path.join(logsDir, 'victim'), path.join(outside, 'pid'));
   const r = await emulatorStart({ cfg: cfgWith(), dir, mainDir: dir, logsDir, env: { ...process.env, ANDROID_HOME: sdk }, sleep });
   assert.ok(!r.error, r.error);
   for (const ext of ['log', 'pid']) assert.equal(fs.readFileSync(path.join(outside, ext), 'utf8'), 'keep', `чужой файл ${ext} не тронут`);
   emulatorStop({ logsDir, dir, sdk }); await waitDead(r.pid);
+});
+
+// Задача 3: контекст лида и правила ролей
+test('контекст лида: при emulator.avd — строка про mcfly emulator start; без настройки — нет', async () => {
+  const { buildContext } = await import('../src/context.js');
+  const { paths } = await import('../src/state.js');
+  const { parseConfig } = await import('../src/config.js');
+  const { bareProject } = await import('./helpers.js');
+  const dir = bareProject();
+  assert.match(buildContext(paths(dir), parseConfig('project: demo\nemulator:\n  avd: test_avd\n')), /Эмулятор Android \(emulator\.avd: test_avd\): [^\n]*`mcfly emulator start`[^\n]*ANDROID_SERIAL/);
+  assert.doesNotMatch(buildContext(paths(dir), parseConfig('project: demo\n')), /Эмулятор Android/);
+});
+
+test('роли devops, tester, developer, user, dweller и скилл процесса: эмулятор только через mcfly emulator start, ANDROID_SERIAL', () => {
+  for (const f of ['agents/devops.md', 'agents/tester.md', 'agents/developer.md', 'agents/user.md', 'agents/dweller.md', 'skills/mcfly-process/SKILL.md']) {
+    const t = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+    assert.match(t, /`mcfly emulator start`/, f); assert.match(t, /ANDROID_SERIAL/, f); assert.match(t, /`mcfly emulator stop`/, f);
+  }
 });
