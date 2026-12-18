@@ -113,3 +113,23 @@ test('0.26.24 (F79): копия со ссылками от mcfly worktree link �
   assert.ok(!fs.existsSync(wt), 'копия удалена');
   assert.ok(fs.existsSync(path.join(dir, 'miniapp', 'node_modules', '.bin', 'tsc')), 'папка зависимостей основного каталога цела');
 });
+
+test('0.28.11 (F86): worktree link подключает android/local.properties основного каталога и без worktree.shared', async () => {
+  const { dir, wt } = project([]);
+  fs.mkdirSync(path.join(dir, 'android'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'android', '.gitignore'), 'local.properties\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'android'); git(wt, 'merge', '-q', 'main');
+  fs.writeFileSync(path.join(dir, 'android', 'local.properties'), 'sdk.dir=/sdk\n');
+  fs.mkdirSync(path.join(dir, 'miniapp', 'node_modules', 'pkg'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'miniapp', 'node_modules', 'pkg', 'local.properties'), 'x');
+  const { localFiles } = await import('../src/worktree.js');
+  assert.deepEqual(localFiles(dir), ['android/local.properties'], 'внутри node_modules не ищем');
+  const r = await quiet(['worktree', 'link', '--project', wt]);
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /Подключены настройки машины \(их нет в git\): android\/local\.properties/);
+  assert.equal(fs.readFileSync(path.join(wt, 'android', 'local.properties'), 'utf8'), 'sdk.dir=/sdk\n');
+  assert.equal(git(wt, 'status', '--porcelain').trim(), '', 'ссылка не видна git');
+  const again = await quiet(['worktree', 'link', '--project', wt]);
+  assert.equal(again.code, 0, again.out); assert.doesNotMatch(again.out, /Подключены настройки/);
+  git(dir, 'worktree', 'remove', wt); assert.ok(!fs.existsSync(wt), 'копия удаляется без --force');
+  assert.ok(fs.existsSync(path.join(dir, 'android', 'local.properties')), 'файл основного каталога цел');
+});

@@ -651,7 +651,7 @@ export async function main(argv) {
     }
     case 'worktree': {
       if (sub !== 'link') { console.error('mcfly worktree link'); return 1; }
-      const { linkShared, unsharedDeps, pythonTestHint } = await import('./worktree.js');
+      const { linkShared, unsharedDeps, pythonTestHint, localFiles } = await import('./worktree.js');
       const shared = cfg.worktree.shared;
       // 0.19.3: папки зависимостей основного каталога, которых нет в worktree.shared, — в worktree их не будет; настройку правит владелец
       const unshared = () => { const u = unsharedDeps(projectDir, shared); if (u.length) log(`⚠ В основном каталоге есть папки зависимостей, которых нет в worktree.shared: ${u.join(', ')} — в worktree их не будет. Нужно от человека: добавить нужные в worktree.shared (mcfly/config.yaml); до этого — передай лиду, какие проверки не запустились.`); };
@@ -664,6 +664,10 @@ export async function main(argv) {
       if (top === mainDir && cwd !== mainDir && fs.realpathSync(projectRoot(cwd)) === mainDir) top = cwd;
       if (top === mainDir) { log('Это основной каталог проекта: общие папки здесь свои, ссылки не нужны. В worktree запускай из его каталога или с --project <каталог worktree>.'); return 0; }
       { const hint = pythonTestHint(mainDir, top); if (hint) log(hint); }
+      // 0.28.11 (F86): файлы настроек машины вне git (android/local.properties) — ссылками всегда, без worktree.shared
+      { const files = localFiles(mainDir).filter((f) => !shared.map((x) => x.trim().replace(/^\.\//, '').replace(/\/+$/, '')).includes(f));
+        const lr = linkShared({ worktreeDir: top, mainDir, shared: files });
+        if (lr.linked.length) log(`Подключены настройки машины (их нет в git): ${lr.linked.join(', ')}`); }
       if (!shared.length) { log('Общих папок нет (worktree.shared пуст) — подключать нечего.'); unshared(); return 0; }
       const r = linkShared({ worktreeDir: top, mainDir, shared });
       if (r.linked.length) log(`Подключено: ${r.linked.join(', ')}`);

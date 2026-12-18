@@ -79,6 +79,16 @@ test('planCodeFiles: картинки и страницы образцов desig
   assert.deepEqual(planCodeFiles(dir, 'with-samples'), ['design/samples/with-samples/01.md', 'design/samples/with-samples/helper.js']);
 });
 
+// 0.28.10 (F85, F87): стили, шрифты и картинки рядом с образцом — не код; скрипты — код
+test('planCodeFiles: шрифты, стили и картинки образца design/samples — не код плана, скрипт — код', () => {
+  const { dir } = project();
+  addChange(dir, 'with-assets', { proposal: QUIET });
+  const at = path.join(dir, 'design', 'samples', 'with-assets'); fs.mkdirSync(at, { recursive: true });
+  for (const f of ['01.html', '01-light.png', 'today.css', 'manrope.ttf', 'oswald.TTF', 'inter.otf', 'inter.woff', 'inter.woff2', 'icon.svg', 'bg.webp', 'spin.gif', 'common.js']) fs.writeFileSync(path.join(at, f), 'x');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план with-assets');
+  assert.deepEqual(planCodeFiles(dir, 'with-assets'), ['design/samples/with-assets/common.js']);
+});
+
 test('approval request: прежняя пометка plan_code без кода в коммитах плана снимается', () => {
   const { dir, p } = project();
   addChange(dir, 'stale', { proposal: QUIET, meta: { schema: 'spec-driven', mcfly: { plan_code: ['design/samples/stale/01-light.png'] } } });

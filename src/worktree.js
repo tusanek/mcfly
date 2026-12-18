@@ -48,6 +48,27 @@ export function linkShared({ worktreeDir, mainDir, shared }) {
   return r;
 }
 
+/**
+ * 0.28.11 (F86): файлы настроек машины, которых нет в git: android/local.properties (путь к Android SDK) и т. п.
+ * Сборщик ищет их на своём месте; без них в копии тесты падают («SDK location not found»). Подключаются ссылками
+ * всегда, без строки в worktree.shared: в файле только пути этой машины, и он одинаков для всех копий.
+ */
+const LOCAL_FILES = new Set(['local.properties']);
+export function localFiles(mainDir, depth = 3) {
+  const out = [];
+  const walk = (rel, left) => {
+    let entries = []; try { entries = fs.readdirSync(path.join(mainDir, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isFile() && LOCAL_FILES.has(e.name)) { out.push(r); continue; }
+      if (!e.isDirectory() || SKIP_DIRS.has(e.name) || DEP_DIRS.has(e.name) || e.name.startsWith('.') || left <= 1) continue;
+      walk(r, left - 1);
+    }
+  };
+  walk('', depth);
+  return out.sort();
+}
+
 /** 0.19.3: папки зависимостей, которых нет в worktree (git их не отслеживает) — ищем их в основном каталоге. */
 // 0.19.4: только node_modules. Виртуальное окружение Python ссылкой не подключают: с проектом, установленным для разработки
 // (pip install -e), оно указывает на код основного каталога, и тесты в worktree проверяли бы не его код.

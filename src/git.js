@@ -87,8 +87,10 @@ export function branchSha(projectDir, branch) { return git(projectDir, ['rev-par
  * 0.28.9 (F83): не код продукта — openspec/, mcfly/ и образцы плана: design/samples/telegram-chat.html (mcfly samples template),
  * design/samples/<изменение>/NN.html и картинки PNG/JPG (mcfly samples shoot). Прочее в design/samples/ (скрипты и т. п.) — код:
  * иначе через эту папку код попадал бы в main мимо владельца и ревью.
+ * 0.28.10 (F85, F87): образец самодостаточен и грузит файлы своей папки — стили (.css), шрифты (.ttf, .otf, .woff, .woff2)
+ * и картинки (.gif, .webp, .svg) рядом с NN.html тоже не код. Скрипты (.js) — по-прежнему код.
  */
-const SAMPLE_FILE = /^design\/samples\/(telegram-chat\.html|[^/]+\/(\d+\.html|[^/]+\.(png|jpe?g)))$/i;
+const SAMPLE_FILE = /^design\/samples\/(telegram-chat\.html|[^/]+\/(\d+\.html|[^/]+\.(png|jpe?g|gif|webp|svg|css|ttf|otf|woff2?)))$/i;
 export const notProductFile = (f) => /^(openspec|mcfly)\//.test(f) || SAMPLE_FILE.test(f);
 
 /**

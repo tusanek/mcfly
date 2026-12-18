@@ -88,7 +88,7 @@ mcfly ставится каждому участнику отдельно: он 
 | `mcfly finding add --text <t> [--evidence <t>]` / `finding list` / `finding send\|drop <Fн>` | Находки для доработки самого mcfly: записывают агенты и сессии, передаёт в общий ящик или убирает владелец (в боте — кнопками, `send` и `drop` — только в его терминале) |
 | `mcfly samples template` | Шаблон «чат Telegram» для картинок образцов сообщений бота → `design/samples/telegram-chat.html` |
 | `mcfly samples shoot <изменение> [--project <каталог>]` | Снять картинки образцов `design/samples/<изменение>/NN.html` → `NN-light.png`, `NN-dark.png` (Chrome без окна; браузер — `samples.browser` или найдётся сам). `mcfly approval request` снимает недостающие сам |
-| `mcfly worktree link [--project <каталог>]` | В worktree команды: ссылки на общие папки основного каталога из `worktree.shared` (например `miniapp/node_modules`), спрятанные от git через `.git/info/exclude`; разработчик запускает первым шагом |
+| `mcfly worktree link [--project <каталог>]` | В worktree команды: ссылки на общие папки основного каталога из `worktree.shared` (например `miniapp/node_modules`), спрятанные от git через `.git/info/exclude`, и файлы настроек машины вне git (`android/local.properties` — путь к Android SDK) — их без настройки; разработчик запускает первым шагом |
 | `mcfly remind list\|rm <Rн>` | Напоминания владельцу: список и отмена (ставятся в боте: «напомни 19:00 текст»); в прогоне команды `rm` запрещён |
 | `mcfly action list\|run <id> [--yes]` | Действия владельца из раздела `actions` (выкат, откат, eval…): список и запуск из терминала с итогом и в Telegram. `prepare`/`exec` — служебные, их запускает бот |
 
