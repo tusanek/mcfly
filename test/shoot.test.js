@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { findBrowser, sampleFiles, shootFiles, CHROME } from '../src/shoot.js';
+import { findBrowser, sampleFiles, shootFiles, allowed, CHROME } from '../src/shoot.js';
 import { tmpDir } from './helpers.js';
 
 const BROWSER = findBrowser();
@@ -40,8 +40,8 @@ test('sampleFiles: NN.html по порядку, тёмная — только с
   const r = sampleFiles(dir, 'demo');
   assert.equal(r.error, undefined);
   assert.deepEqual(r.files, [
-    { html: path.join(at, '01.html'), light: path.join(at, '01-light.png'), dark: path.join(at, '01-dark.png') },
-    { html: path.join(at, '02.html'), light: path.join(at, '02-light.png'), dark: null },
+    { html: path.join(at, '01.html'), root: fs.realpathSync(dir), light: path.join(at, '01-light.png'), dark: path.join(at, '01-dark.png') },
+    { html: path.join(at, '02.html'), root: fs.realpathSync(dir), light: path.join(at, '02-light.png'), dark: null },
   ]);
   assert.match(sampleFiles(dir, '../x').error, /имя изменения/);
   assert.match(sampleFiles(dir, 'absent').error, /нет образцов/);
@@ -177,4 +177,35 @@ test('безопасность: samples.browser на свой скрипт с и
   fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), `project: demo\nsamples:\n  browser: ${fake}\n`);
   const r = cli(['samples', 'shoot', 'demo'], dir); assert.equal(r.status, 1); assert.match(r.stderr, /браузер не найден/);
   assert.ok(!fs.existsSync(marker), 'скрипт не запускался');
+});
+
+// 0.29.6 (F89): шрифты приложения образец подключает относительным путём — копировать их в папку образца не нужно
+test('allowed: из проекта — шрифты, стили и картинки; .env, код и файлы вне проекта — нет; ссылка с именем шрифта на .env — нет', () => {
+  const { dir, at } = samples({ '01.html': PLAIN_HTML });
+  const root = fs.realpathSync(dir); const url = (p) => `file://${p}`;
+  fs.mkdirSync(path.join(dir, 'app', 'font'), { recursive: true });
+  for (const n of ['font/oswald.ttf', 'font/x.woff2', 'style.css', 'logo.svg', 'main.js']) fs.writeFileSync(path.join(dir, 'app', n), 'x');
+  fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1'); fs.symlinkSync(path.join(dir, '.env'), path.join(dir, 'app', 'font', 'evil.ttf'));
+  const out = path.join(tmpDir('outside-'), 'f.ttf'); fs.writeFileSync(out, 'x');
+  for (const n of ['font/oswald.ttf', 'font/x.woff2', 'style.css', 'logo.svg']) assert.ok(allowed(url(path.join(dir, 'app', n)), at, root), n);
+  assert.ok(allowed(url(path.join(dir, 'app', 'font', 'oswald.ttf')) + '?v=2#x', at, root), 'с ?v= и #');
+  assert.ok(!allowed(url(path.join(dir, 'app', 'main.js')), at, root), 'код проекта');
+  assert.ok(!allowed(url(path.join(dir, '.env')), at, root), '.env');
+  assert.ok(!allowed(url(path.join(dir, 'app', 'font', 'evil.ttf')), at, root), 'ссылка с именем шрифта на .env');
+  assert.ok(!allowed(url(out), at, root), 'шрифт вне проекта');
+  assert.ok(!allowed(url(path.join(dir, 'app', 'font', 'oswald.ttf')), at, ''), 'без корня проекта — только своя папка');
+  assert.ok(!allowed('https://fonts.example/x.ttf', at, root), 'сеть');
+});
+
+test('shootFiles: картинка приложения по относительному пути вне папки образца загружается', { skip: !BROWSER && 'нет браузера' }, async () => {
+  const first = samples({ '01.html': PLAIN_HTML }); await shootFiles(sampleFiles(first.dir, 'demo').files, { browser: BROWSER });
+  const html = (src) => `<!doctype html><body style="margin:0"><div id="shot" style="width:390px;height:100px"><img src="${src}" onload="document.getElementById('shot').style.height='300px'"></div></body>`;
+  const { dir, at } = samples({ '01.html': html('../../../app/img/pic.png'), '02.html': html('../../../app/img/pic.txt') });
+  fs.mkdirSync(path.join(dir, 'app', 'img'), { recursive: true });
+  fs.copyFileSync(path.join(first.at, '01-light.png'), path.join(dir, 'app', 'img', 'pic.png'));
+  fs.copyFileSync(path.join(first.at, '01-light.png'), path.join(dir, 'app', 'img', 'pic.txt'));
+  const r = await shootFiles(sampleFiles(dir, 'demo').files, { browser: BROWSER });
+  assert.deepEqual(r.failed, []);
+  assert.equal(fs.readFileSync(path.join(at, '01-light.png')).readUInt32BE(20), 600, 'картинка проекта загрузилась');
+  assert.equal(fs.readFileSync(path.join(at, '02-light.png')).readUInt32BE(20), 200, 'файл не того вида не загрузился');
 });
