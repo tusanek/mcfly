@@ -130,8 +130,8 @@ async function shootPage(b, { html, root, query, out }, timeoutMs) {
       // безопасность: образец (его пишет агент) загружает файлы своей папки, шрифты, стили и картинки проекта и встроенные данные — без сети и чужих файлов
       offs.push(b.on((m) => {
         if (m.sessionId !== sessionId || m.method !== 'Fetch.requestPaused') return;
-        const { requestId, request } = m.params;
-        const ok = allowed(request.url, dir, root);
+        const { requestId, request, resourceType } = m.params;
+        const ok = allowed(request.url, dir, root, resourceType);
         b.send(ok ? 'Fetch.continueRequest' : 'Fetch.failRequest', ok ? { requestId } : { requestId, errorReason: 'BlockedByClient' }, sessionId).catch(() => {});
       }));
       await b.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
@@ -159,13 +159,21 @@ async function shootPage(b, { html, root, query, out }, timeoutMs) {
  * (../../../app/font/x.ttf), копировать их в папку образца не нужно. Другие файлы проекта (.env, код, данные) — только из своей папки.
  */
 export const PROJECT_ASSET = /\.(ttf|otf|woff2?|css|png|jpe?g|gif|webp|svg)$/i;
-/** Адрес, который образцу можно загрузить: файл из его папки, шрифт, стиль или картинка проекта (настоящий путь — внутри root), встроенные данные, пустая страница. */
-export function allowed(url, dir, root = '') {
+const ASSET_TYPES = new Set(['Font', 'Stylesheet', 'Image']);
+/**
+ * Адрес, который образцу можно загрузить: файл из его папки, шрифт, стиль или картинка проекта (настоящий путь — внутри root), встроенные данные, пустая страница.
+ * безопасность: жёсткую ссылку realpath не раскрывает — файл с несколькими именами (x.css на .env) не загружается; из проекта вне папки
+ * образца — только как шрифт, стиль или картинка (не страницей во встроенном окне, где текст файла попал бы на снимок) и не из скрытых
+ * каталогов (.git и подобных).
+ */
+export function allowed(url, dir, root = '', type = '') {
   if (/^(data|blob|about):/.test(url)) return true;
   if (!url.startsWith('file:')) return false;
-  let real = ''; try { real = fs.realpathSync(fileURLToPath(url.replace(/[?#].*$/, ''))); } catch { return false; }
+  let real = ''; let st = null;
+  try { real = fs.realpathSync(fileURLToPath(url.replace(/[?#].*$/, ''))); st = fs.statSync(real); } catch { return false; }
+  if (!st.isFile() || st.nlink > 1) return false;
   try { if (inside(fs.realpathSync(dir), real)) return true; } catch { return false; }
-  return !!root && PROJECT_ASSET.test(real) && inside(root, real);
+  return !!root && ASSET_TYPES.has(type) && PROJECT_ASSET.test(real) && inside(root, real) && !path.relative(root, real).split(path.sep).some((x) => x.startsWith('.'));
 }
 
 /** безопасность: не писать поверх ссылки на чужой файл; запись — через временный файл и переименование. */

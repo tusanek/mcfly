@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { findBrowser, sampleFiles, shootFiles, allowed, CHROME } from '../src/shoot.js';
+import { findBrowser, sampleFiles, shootFiles, allowed as allowedFile, CHROME } from '../src/shoot.js';
 import { tmpDir } from './helpers.js';
 
 const BROWSER = findBrowser();
@@ -183,6 +183,7 @@ test('безопасность: samples.browser на свой скрипт с и
 test('allowed: из проекта — шрифты, стили и картинки; .env, код и файлы вне проекта — нет; ссылка с именем шрифта на .env — нет', () => {
   const { dir, at } = samples({ '01.html': PLAIN_HTML });
   const root = fs.realpathSync(dir); const url = (p) => `file://${p}`;
+  const allowed = (u, d, r, type = 'Font') => allowedFile(u, d, r, type);
   fs.mkdirSync(path.join(dir, 'app', 'font'), { recursive: true });
   for (const n of ['font/oswald.ttf', 'font/x.woff2', 'style.css', 'logo.svg', 'main.js']) fs.writeFileSync(path.join(dir, 'app', n), 'x');
   fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1'); fs.symlinkSync(path.join(dir, '.env'), path.join(dir, 'app', 'font', 'evil.ttf'));
@@ -195,6 +196,15 @@ test('allowed: из проекта — шрифты, стили и картин�
   assert.ok(!allowed(url(out), at, root), 'шрифт вне проекта');
   assert.ok(!allowed(url(path.join(dir, 'app', 'font', 'oswald.ttf')), at, ''), 'без корня проекта — только своя папка');
   assert.ok(!allowed('https://fonts.example/x.ttf', at, root), 'сеть');
+  // жёсткая ссылка с именем стиля на .env: realpath её не раскрывает — файл с несколькими именами не грузится (и в папке образца)
+  fs.linkSync(path.join(dir, '.env'), path.join(dir, 'app', 'hard.css')); fs.linkSync(path.join(dir, '.env'), path.join(at, 'hard.css'));
+  assert.ok(!allowed(url(path.join(dir, 'app', 'hard.css')), at, root, 'Stylesheet'), 'жёсткая ссылка в проекте');
+  assert.ok(!allowed(url(path.join(at, 'hard.css')), at, root, 'Stylesheet'), 'жёсткая ссылка в папке образца');
+  // вне папки образца — только как шрифт, стиль или картинка, не страницей во встроенном окне
+  assert.ok(!allowed(url(path.join(dir, 'app', 'style.css')), at, root, 'Document'), 'стиль проекта во встроенном окне');
+  assert.ok(allowed(url(path.join(dir, 'app', 'style.css')), at, root, 'Stylesheet'));
+  fs.mkdirSync(path.join(dir, '.git'), { recursive: true }); fs.writeFileSync(path.join(dir, '.git', 'x.png'), 'x');
+  assert.ok(!allowed(url(path.join(dir, '.git', 'x.png')), at, root, 'Image'), 'скрытый каталог');
 });
 
 test('shootFiles: картинка приложения по относительному пути вне папки образца загружается', { skip: !BROWSER && 'нет браузера' }, async () => {
