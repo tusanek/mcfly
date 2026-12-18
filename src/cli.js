@@ -691,15 +691,20 @@ export async function main(argv) {
       if (top === mainDir && cwd !== mainDir && fs.realpathSync(projectRoot(cwd)) === mainDir) top = cwd;
       if (top === mainDir) { log('Это основной каталог проекта: общие папки здесь свои, ссылки не нужны. В worktree запускай из его каталога или с --project <каталог worktree>.'); return 0; }
       { const hint = pythonTestHint(mainDir, top); if (hint) log(hint); }
+      let links = 0;
       // 0.28.11 (F86): файлы настроек машины вне git (android/local.properties) — ссылками всегда, без worktree.shared
       { const files = localFiles(mainDir).filter((f) => !shared.map((x) => x.trim().replace(/^\.\//, '').replace(/\/+$/, '')).includes(f));
         const lr = linkShared({ worktreeDir: top, mainDir, shared: files });
-        if (lr.linked.length) log(`Подключены настройки машины (их нет в git): ${lr.linked.join(', ')}`); }
-      if (!shared.length) { log('Общих папок нет (worktree.shared пуст) — подключать нечего.'); unshared(); return 0; }
+        if (lr.linked.length) log(`Подключены настройки машины (их нет в git): ${lr.linked.join(', ')}`);
+        links += lr.linked.length + lr.present.length; }
+      // 0.29.8 (F90): агенты считали, что ссылки мешают удалению копии, и удаляли её с --force (стирает и незакоммиченную работу)
+      const removeHint = () => { if (links) log(`Копию удаляй обычным git worktree remove ${top}, без --force: ссылки спрятаны от git и удалению не мешают. Отказало — смотри git -C ${top} status --short: в копии осталась работа.`); };
+      if (!shared.length) { log('Общих папок нет (worktree.shared пуст) — подключать нечего.'); unshared(); removeHint(); return 0; }
       const r = linkShared({ worktreeDir: top, mainDir, shared });
       if (r.linked.length) log(`Подключено: ${r.linked.join(', ')}`);
       if (r.present.length) log(`Уже есть: ${r.present.join(', ')}`);
-      unshared();
+      links += r.linked.length + r.present.length;
+      unshared(); removeHint();
       if (r.missing.length) { console.error(`Нет в основном каталоге ${mainDir}: ${r.missing.join(', ')} — зависимости ставит лид или devops в основном каталоге; сообщи лиду.`); return 1; }
       return 0;
     }
