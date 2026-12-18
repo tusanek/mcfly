@@ -1,0 +1,102 @@
+// Эмулятор Android (0.29.0, F84): в прогоне фоновые процессы запрещены (nohup … & отклоняет проверка разрешений),
+// а эмулятор должен жить, пока на него ставят сборку. mcfly поднимает его сам — без оболочки, отдельной группой процессов,
+// ждёт полной загрузки и отдаёт имя устройства: с ним adb и gradle не заденут подключённый телефон владельца.
+// Эмулятор свой у каждого каталога работы (как стенд с 0.23.4): свой порт, свои файлы emulator-<метка каталога>.pid/.log.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { ensureDir, readText } from './util.js';
+import { localFiles } from './worktree.js';
+import { procInfo, readRec, ours, portOpen } from './stand.js';
+
+/** Имя эмулятора (AVD): из него mcfly собирает команду сам, поэтому только безопасные знаки. */
+export const AVD_NAME = /^[A-Za-z0-9._-]+$/;
+const FIRST_PORT = 5554; const LAST_PORT = 5584; // консоль на чётном порту, adb — на следующем
+const RESERVE_MS = 120_000; const CHECK_MS = 2000;
+const key = (dir) => crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8);
+const files = (logsDir, dir) => ({ pid: path.join(logsDir, `emulator-${key(dir)}.pid`), log: path.join(logsDir, `emulator-${key(dir)}.log`) });
+const tools = (sdk) => ({ emulator: path.join(sdk, 'emulator', 'emulator'), adb: path.join(sdk, 'platform-tools', 'adb') });
+const serialOf = (port) => `emulator-${port}`;
+
+/** Android SDK, где есть и emulator, и adb: ANDROID_HOME, ANDROID_SDK_ROOT, sdk.dir из local.properties основного каталога, ~/Library/Android/sdk. */
+export function findSdk({ env = process.env, mainDir = '', home = os.homedir(), exists = fs.existsSync } = {}) {
+  const props = [];
+  for (const f of mainDir ? localFiles(mainDir) : []) {
+    const m = /^\s*sdk\.dir\s*=\s*(.+?)\s*$/m.exec(readText(path.join(mainDir, f)));
+    if (m) props.push(m[1].replace(/\\(.)/g, '$1'));
+  }
+  const all = [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, ...props, path.join(home, 'Library', 'Android', 'sdk')];
+  return all.find((d) => d && exists(tools(d).emulator) && exists(tools(d).adb)) || null;
+}
+
+function allRecs(logsDir) {
+  let names = [];
+  try { names = fs.readdirSync(logsDir).filter((n) => /^emulator-[0-9a-f]{8}\.pid$/.test(n)); } catch {}
+  return names.map((n) => ({ file: path.join(logsDir, n), rec: readRec(path.join(logsDir, n)) }));
+}
+
+/** Работающие эмуляторы mcfly: [{ dir, serial, pid }]. */
+export function emulatorList({ logsDir }) {
+  return allRecs(logsDir).filter(({ rec }) => ours(rec)).map(({ rec }) => ({ dir: rec.dir || '', serial: serialOf(rec.port), pid: rec.pid }));
+}
+
+export async function emulatorStart({ cfg, dir, mainDir, logsDir, env = process.env, home, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
+  const avd = cfg.emulator?.avd || '';
+  if (!avd || !AVD_NAME.test(avd)) return { error: `эмулятор не настроен: ${avd ? `имя «${avd}» в emulator.avd недопустимо (только буквы, цифры, «.», «_», «-»)` : 'нет emulator.avd в mcfly/config.yaml'} — настройку добавляет владелец` };
+  const sdk = findSdk({ env, mainDir, ...(home ? { home } : {}) });
+  if (!sdk) return { error: 'эмулятор не настроен: не найден Android SDK с emulator и platform-tools/adb (ANDROID_HOME, sdk.dir в local.properties или ~/Library/Android/sdk) — ставит владелец' };
+  ensureDir(logsDir); const f = files(logsDir, dir);
+  const old = readRec(f.pid);
+  // эмулятор этого каталога уже работает — отдаём его, не перезапускаем
+  if (ours(old)) return { serial: serialOf(old.port), port: old.port, pid: old.pid, log: f.log, already: true };
+  const t = now();
+  const taken = new Set(allRecs(logsDir).filter(({ file, rec }) => file !== f.pid && (ours(rec) || (!rec?.pid && Number(rec?.reserved_at) > t - RESERVE_MS))).map(({ rec }) => rec.port));
+  let port = 0;
+  for (let p = FIRST_PORT; p <= LAST_PORT; p += 2) if (!taken.has(p) && !(await portOpen(p)) && !(await portOpen(p + 1))) { port = p; break; }
+  if (!port) return { error: `нет свободного порта для эмулятора: ${FIRST_PORT}–${LAST_PORT + 1} заняты` };
+  const serial = serialOf(port);
+  fs.writeFileSync(f.pid, JSON.stringify({ pid: 0, port, dir, avd, reserved_at: t }));
+  const out = fs.openSync(f.log, 'w');
+  const args = ['-avd', avd, '-port', String(port), '-no-window', '-no-audio', '-no-snapshot', '-no-boot-anim', '-read-only'];
+  const child = spawn(tools(sdk).emulator, args, { cwd: dir, detached: true, stdio: ['ignore', out, out], env });
+  fs.closeSync(out);
+  let exited = false; child.on('exit', () => { exited = true; }); child.on('error', () => { exited = true; });
+  child.unref();
+  fs.writeFileSync(f.pid, JSON.stringify({ pid: child.pid, started: procInfo(child.pid)?.started || '', port, dir, avd }));
+  const wait = cfg.emulator.ready_seconds;
+  for (let i = 0; i < Math.ceil((wait * 1000) / CHECK_MS); i += 1) {
+    await sleep(CHECK_MS);
+    if (exited || !procInfo(child.pid)) break;
+    const r = spawnSync(tools(sdk).adb, ['-s', serial, 'shell', 'getprop', 'sys.boot_completed'], { env, encoding: 'utf8', timeout: 10_000 });
+    if (String(r.stdout || '').trim() === '1') return { serial, port, pid: child.pid, log: f.log };
+  }
+  const died = exited || !procInfo(child.pid);
+  emulatorStop({ logsDir, dir, sdk });
+  const tail = readText(f.log).trim().split('\n').slice(-5).join('\n');
+  return { error: `${died ? 'эмулятор завершился, не загрузившись' : `эмулятор не загрузился за ${wait} с`}${tail ? `; журнал:\n${tail}` : ''}` };
+}
+
+function stopRec(file, rec, sdk) {
+  try { fs.rmSync(file, { force: true }); } catch {}
+  if (!ours(rec)) return false;
+  if (sdk) spawnSync(tools(sdk).adb, ['-s', serialOf(rec.port), 'emu', 'kill'], { encoding: 'utf8', timeout: 10_000 });
+  try { process.kill(-rec.pid, 'SIGTERM'); } catch {}
+  return true;
+}
+
+/** Гасит эмулятор своего каталога. stopped — был ли он запущен; others — эмуляторы других каталогов, их не трогаем. */
+export function emulatorStop({ logsDir, dir, sdk = null }) {
+  const f = files(logsDir, dir); const rec = readRec(f.pid);
+  const stopped = stopRec(f.pid, rec, sdk);
+  const others = emulatorList({ logsDir }).filter((e) => e.dir !== dir).map(({ dir: d, serial }) => ({ dir: d, serial }));
+  return stopped ? { stopped: true, serial: serialOf(rec.port), others } : { stopped: false, others };
+}
+
+/** После прогона: гасит все эмуляторы mcfly. Возвращает число остановленных. */
+export function emulatorStopAll({ logsDir, sdk = null }) {
+  let n = 0;
+  for (const { file, rec } of allRecs(logsDir)) if (stopRec(file, rec, sdk)) n += 1;
+  return n;
+}
