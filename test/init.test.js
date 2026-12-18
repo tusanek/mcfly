@@ -82,4 +82,5 @@ test('шаблон закрывает .env и config.yaml из копий про
   for (const rule of GUARD_DENY) assert.ok(tpl.permissions.deny.includes(rule), rule);
   // прежние правила остаются: git push --force без аргументов перед флагом ловит только старый шаблон
   for (const rule of ['Bash(git push --force*)', 'Read(./mcfly/.env)']) assert.ok(tpl.permissions.deny.includes(rule), rule);
+  assert.ok(tpl.permissions.allow.includes('Bash(mcfly emulator type *)'), 'ввод текста на эмулятор (0.29.5)');
 });

@@ -1,6 +1,6 @@
 {
   "name": "mcfly",
-  "version": "0.29.4",
+  "version": "0.29.5",
   "description": "ИИ-команда разработки: роли-субагенты, ночные прогоны, эскалации в Telegram, OpenSpec",
   "author": {
     "name": "Александр Сыч"
