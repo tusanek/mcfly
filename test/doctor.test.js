@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { doctor } from '../src/doctor.js';
+import { doctor } from '../src/doctor.js'; import { GUARD_DENY } from '../src/init.js';
 import { bareProject, tmpDir, fakeScutil, trustProject } from './helpers.js';
 
 /** Проект, у которого в конфигурации свой claude и свой агент лида. */
@@ -55,4 +55,14 @@ test('0.22.0: doctor не запускает неподтверждённый cl
   const checks = doctor({ projectDir: dir, probe: false, log: () => {} });
   assert.equal(fs.existsSync(mark), false);
   assert.ok(checks.some((c) => !c.ok && /mcfly trust/.test(c.hint)));
+});
+
+test('doctor просит mcfly init, если в .claude/settings.json нет запретов //** на .env (0.29.4)', () => {
+  const dir = bareProject();
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  const file = path.join(dir, '.claude', 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ['Read(./.env)'] } }));
+  assert.ok(doctor({ projectDir: dir, log: () => {} }).some((c) => !c.ok && c.label.includes('Read(//**/.env)') && /mcfly init/.test(c.hint)));
+  fs.writeFileSync(file, JSON.stringify({ permissions: { deny: GUARD_DENY } }));
+  assert.ok(!doctor({ projectDir: dir, log: () => {} }).some((c) => !c.ok && c.label.includes('нет запретов')));
 });

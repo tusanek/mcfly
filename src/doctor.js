@@ -10,7 +10,7 @@ import { MCFLY_ROOT } from './prompt.js';
 import { cleanEnv } from './claude.js';
 import { vpnStatus } from './vpn.js';
 import { isTrusted, hasActions } from './actions.js';
-import { mainBranchIssue, OBSOLETE_DENY } from './init.js';
+import { mainBranchIssue, OBSOLETE_DENY, GUARD_DENY } from './init.js';
 import { unsharedDeps } from './worktree.js';
 import { findSdk } from './emulator.js';
 import { findBrowser } from './shoot.js';
@@ -83,8 +83,11 @@ export function doctor({ projectDir, probe = false, log = console.log, launchctl
   add(exists(path.join(projectDir, 'openspec', 'config.yaml')), 'openspec/ инициализирован', 'openspec init --tools claude');
   add(exists(path.join(projectDir, '.git')), 'git-репозиторий проекта', 'git init');
   // 0.19.1: прежний шаблон ставил запреты Write(...) — Claude Code их не применяет и печатает предупреждение первым в stderr каждого claude -p
-  let deny = []; try { deny = JSON.parse(fs.readFileSync(path.join(projectDir, '.claude', 'settings.json'), 'utf8')).permissions?.deny || []; } catch {}
-  const stale = deny.filter((r) => OBSOLETE_DENY.includes(r));
+  let deny = null; try { deny = JSON.parse(fs.readFileSync(path.join(projectDir, '.claude', 'settings.json'), 'utf8')).permissions?.deny || []; } catch {}
+  const stale = (deny || []).filter((r) => OBSOLETE_DENY.includes(r));
+  // 0.29.4: без запретов //** агент в копии проекта читает mcfly/.env основного каталога
+  const missing = deny ? GUARD_DENY.filter((r) => !deny.includes(r)) : [];
+  if (missing.length) add(false, `.claude/settings.json: нет запретов ${missing.join(', ')} — агент в копии проекта прочтёт mcfly/.env и .env основного каталога`, 'выполните mcfly init — он допишет запреты');
   if (stale.length) add(false, `.claude/settings.json: устаревшие запреты ${stale.join(', ')} (Claude Code их не применяет и предупреждает на каждом запуске)`, 'выполните mcfly init — он уберёт их, защиту даёт Edit(...)');
   if (cfg) {
     // 0.20.0: картинки образцов снимает mcfly samples shoot — нужен Chrome или Chromium
