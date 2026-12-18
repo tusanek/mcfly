@@ -23,15 +23,14 @@ export const OVERRIDE_KEYS = new Set(['CLAUDE_CODE_OAUTH_TOKEN']);
  * в программы, которые mcfly запускает сам, мимо проверки разрешений: claude прогона, стенд, эмулятор, браузер снимков, git.
  * Переменных, которые подгружают в такие программы чужой код или уводят токены (DYLD_INSERT_LIBRARIES, NODE_OPTIONS,
  * GIT_SSH_COMMAND, CLAUDE_CODE_PLUGIN_DIRS, HTTPS_PROXY…), слишком много, чтобы перечислить запретом, — поэтому перечень разрешённых:
- * токены mcfly и Трекера, путь к Android SDK (findSdk не запускает SDK из проекта), токен Telegram из telegram.token_env
- * (если в имени есть TOKEN) и имена из env.allow в mcfly/config.yaml — после подтверждения владельцем (mcfly trust).
+ * токены mcfly и Трекера, путь к Android SDK (findSdk не запускает SDK из проекта) и имена из env.allow в mcfly/config.yaml — после подтверждения владельцем (mcfly trust).
  */
 export const BASE_ALLOWED = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TRACKER_TOKEN', 'TRACKER_ORG_ID', 'ANDROID_HOME', 'ANDROID_SDK_ROOT'];
 function allowedKeys(projectDir) {
   let cfg = null; try { cfg = loadConfig(path.join(projectDir, 'mcfly', 'config.yaml')); } catch {}
   const keys = new Set(BASE_ALLOWED);
-  const tok = cfg?.telegram?.token_env || DEFAULT_CONFIG.telegram.token_env;
-  if (/TOKEN/i.test(tok)) keys.add(tok);
+  // своё имя в telegram.token_env — только через env.allow: правкой config.yaml иначе можно было бы разрешить любую переменную
+  keys.add(DEFAULT_CONFIG.telegram.token_env);
   if (cfg && cfg.env.allow.length && commandsTrusted(projectDir, cfg)) for (const k of cfg.env.allow) keys.add(k);
   return keys;
 }
