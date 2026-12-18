@@ -41,6 +41,8 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   if (goals) L.push('', '## Цели проекта (mcfly/goals.md) — файл ведёт владелец, не менять (галочку у сделанного пункта бэклога mcfly ставит сам в конце прогона)', cap(goals, GOALS_MAX), '');
   const shared = cfg.worktree?.shared || [];
   if (shared.length) L.push(`Общие папки (worktree.shared): ${shared.join(', ')} — стоят в основном каталоге; разработчик первым шагом в своём worktree запускает \`mcfly worktree link\`. Нет папки в основном каталоге — поставить зависимости там до раздачи задач.`);
+  // 0.29.0 (F84): эмулятор Android — mcfly поднимает его сам, фоновый запуск агентам отклоняют
+  if (cfg.emulator?.avd) L.push(`Эмулятор Android (emulator.avd: ${cfg.emulator.avd}): участник поднимает его командой \`mcfly emulator start\` из своего каталога работы и указывает в adb и сборке ANDROID_SERIAL из ответа; закончил — \`mcfly emulator stop\`. Обход двумя субагентами не нужен.`);
   const skills = cfg.design?.skills || [];
   if (skills.length) L.push(`Навыки дизайна (design.skills): ${skills.join(', ')} — в задачах с интерфейсом дизайнер и разработчик вызывают их инструментом Skill до начала работы; навык недоступен — сказать лиду, это попадёт в отчёт.`);
   L.push(`Категории эскалации: ${Object.entries(cfg.escalation.categories).map(([k, v]) => `${k} (${v.label}${v.auto_default === false ? ', без ответа по умолчанию' : ''})`).join('; ')}.`);
