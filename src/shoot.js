@@ -61,7 +61,7 @@ export function sampleFiles(baseDir, change, { dark = true } = {}) {
   const own = (n) => { try { return inside(real, fs.realpathSync(path.join(dir, n))); } catch { return false; } };
   const files = names.filter((n) => SAMPLE.test(n) && own(n)).sort((a, b) => Number(SAMPLE.exec(a)[1]) - Number(SAMPLE.exec(b)[1])).map((n) => {
     const html = path.join(dir, n); const base = n.replace(/\.html$/, '');
-    return { html, light: path.join(dir, `${base}-light.png`), dark: dark && DARK.test(fs.readFileSync(html, 'utf8')) ? path.join(dir, `${base}-dark.png`) : null };
+    return { html, root: fs.realpathSync(baseDir), light: path.join(dir, `${base}-light.png`), dark: dark && DARK.test(fs.readFileSync(html, 'utf8')) ? path.join(dir, `${base}-dark.png`) : null };
   });
   if (!files.length) return { error: `нет образцов: в design/samples/${change}/ нет файлов NN.html`, files: [] };
   return { files };
@@ -119,7 +119,7 @@ function launch(browser) {
 const within = (p, ms, why) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(why)), ms); })]).finally(() => clearTimeout(t)); };
 
 /** Одна страница в новой вкладке: элемент #shot (без него — вся страница) в PNG. */
-async function shootPage(b, { html, query, out }, timeoutMs) {
+async function shootPage(b, { html, root, query, out }, timeoutMs) {
   // ревью: браузер, который запустился, но молчит, не должен вешать команду навсегда
   const { targetId } = await within(b.send('Target.createTarget', { url: 'about:blank' }), timeoutMs, 'браузер не отвечает')
     .catch((e) => { b.abort(e.message); throw e; });
@@ -127,11 +127,12 @@ async function shootPage(b, { html, query, out }, timeoutMs) {
   try {
     await within((async () => {
       const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
-      // безопасность: образец (его пишет агент) загружает только файлы своей папки и встроенные данные — без сети и чужих файлов
+      // безопасность: образец (его пишет агент) загружает файлы своей папки, шрифты, стили и картинки проекта и встроенные данные — без сети и чужих файлов
       offs.push(b.on((m) => {
         if (m.sessionId !== sessionId || m.method !== 'Fetch.requestPaused') return;
-        const { requestId, request } = m.params;
-        b.send(allowed(request.url, dir) ? 'Fetch.continueRequest' : 'Fetch.failRequest', allowed(request.url, dir) ? { requestId } : { requestId, errorReason: 'BlockedByClient' }, sessionId).catch(() => {});
+        const { requestId, request, resourceType } = m.params;
+        const ok = allowed(request.url, dir, root, resourceType);
+        b.send(ok ? 'Fetch.continueRequest' : 'Fetch.failRequest', ok ? { requestId } : { requestId, errorReason: 'BlockedByClient' }, sessionId).catch(() => {});
       }));
       await b.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
       await b.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 800, deviceScaleFactor: SCALE, mobile: false }, sessionId);
@@ -153,11 +154,26 @@ async function shootPage(b, { html, query, out }, timeoutMs) {
   }
 }
 
-/** Адрес, который образцу можно загрузить: файл из его папки, встроенные данные, пустая страница. */
-function allowed(url, dir) {
+/**
+ * 0.29.6 (F89): шрифты, стили и картинки из всего проекта — образец подключает шрифты приложения относительным путём
+ * (../../../app/font/x.ttf), копировать их в папку образца не нужно. Другие файлы проекта (.env, код, данные) — только из своей папки.
+ */
+export const PROJECT_ASSET = /\.(ttf|otf|woff2?|css|png|jpe?g|gif|webp|svg)$/i;
+const ASSET_TYPES = new Set(['Font', 'Stylesheet', 'Image']);
+/**
+ * Адрес, который образцу можно загрузить: файл из его папки, шрифт, стиль или картинка проекта (настоящий путь — внутри root), встроенные данные, пустая страница.
+ * безопасность: жёсткую ссылку realpath не раскрывает — файл с несколькими именами (x.css на .env) не загружается; из проекта вне папки
+ * образца — только как шрифт, стиль или картинка (не страницей во встроенном окне, где текст файла попал бы на снимок) и не из скрытых
+ * каталогов (.git и подобных).
+ */
+export function allowed(url, dir, root = '', type = '') {
   if (/^(data|blob|about):/.test(url)) return true;
   if (!url.startsWith('file:')) return false;
-  try { return inside(fs.realpathSync(dir), fs.realpathSync(fileURLToPath(url.replace(/[?#].*$/, '')))); } catch { return false; }
+  let real = ''; let st = null;
+  try { real = fs.realpathSync(fileURLToPath(url.replace(/[?#].*$/, ''))); st = fs.statSync(real); } catch { return false; }
+  if (!st.isFile() || st.nlink > 1) return false;
+  try { if (inside(fs.realpathSync(dir), real)) return true; } catch { return false; }
+  return !!root && ASSET_TYPES.has(type) && PROJECT_ASSET.test(real) && inside(root, real) && !path.relative(root, real).split(path.sep).some((x) => x.startsWith('.'));
 }
 
 /** безопасность: не писать поверх ссылки на чужой файл; запись — через временный файл и переименование. */
@@ -177,7 +193,7 @@ export async function shootFiles(files, { browser, timeoutMs = 20000, onlyMissin
   const jobs = [];
   for (const f of files) {
     for (const [out, query] of [[f.light, ''], [f.dark, '?theme=dark']].filter(([o]) => o)) {
-      if (onlyMissing && fs.existsSync(out)) res.skipped.push(out); else jobs.push({ html: f.html, out, query });
+      if (onlyMissing && fs.existsSync(out)) res.skipped.push(out); else jobs.push({ html: f.html, root: f.root, out, query });
     }
   }
   if (!jobs.length) return res;
