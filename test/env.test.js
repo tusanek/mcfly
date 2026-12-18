@@ -39,15 +39,17 @@ test('0.29.2: из mcfly/.env берутся только токены и пут
   loadEnv(dir, env);
   assert.deepEqual(env, { MCFLY_TELEGRAM_TOKEN: 't', CLAUDE_CODE_OAUTH_TOKEN: 'o', TRACKER_TOKEN: 'r', ANDROID_HOME: '/sdk' });
   assert.deepEqual(skippedKeys(dir).sort(), [...bad].sort(), 'doctor назовёт не взятые');
-  // своё имя токена Telegram — берётся, если в имени есть TOKEN; иначе — только через env.allow
+  // своё имя токена Telegram — только через env.allow после mcfly trust
   const yaml = 'project: x\ntelegram:\n  token_env: BOT_TOKEN\nenv:\n  allow: [JAVA_HOME]\n';
   fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), yaml);
   fs.appendFileSync(path.join(dir, 'mcfly', '.env'), '\nBOT_TOKEN=b\n');
   env = {}; loadEnv(dir, env);
-  assert.equal(env.BOT_TOKEN, 'b');
+  assert.equal(env.BOT_TOKEN, undefined, 'своё имя токена Telegram — только через env.allow');
   assert.equal(env.JAVA_HOME, undefined, 'env.allow без mcfly trust не действует');
-  trustCommands(dir, parseConfig(yaml));
+  const yaml2 = yaml.replace('[JAVA_HOME]', '[JAVA_HOME, BOT_TOKEN]'); fs.writeFileSync(path.join(dir, 'mcfly', 'config.yaml'), yaml2);
+  trustCommands(dir, parseConfig(yaml2));
   env = {}; loadEnv(dir, env);
   assert.equal(env.JAVA_HOME, '/tmp/x', 'после mcfly trust — берётся');
+  assert.equal(env.BOT_TOKEN, 'b');
   assert.equal(env.NODE_OPTIONS, undefined);
 });
