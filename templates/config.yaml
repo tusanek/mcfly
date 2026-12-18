@@ -109,7 +109,7 @@ worktree:
 
 # Эмулятор Android (0.29.0): агенты поднимают его командой mcfly emulator start и гасят mcfly emulator stop; после прогона mcfly гасит сам.
 # avd — имя эмулятора из emulator -list-avds (заводится в Android Studio). Свой у каждого каталога работы, запуск «только чтение».
-# Android SDK mcfly ищет сам: ANDROID_HOME, sdk.dir в local.properties, ~/Library/Android/sdk. mcfly trust не нужен.
+# Android SDK mcfly ищет сам: ANDROID_HOME, ANDROID_SDK_ROOT, ~/Library/Android/sdk (не в проекте и не во временной папке). mcfly trust не нужен.
 # emulator:
 #   avd: pixel_api36
 #   ready_seconds: 180   # сколько ждать полной загрузки

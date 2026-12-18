@@ -19,6 +19,7 @@ const fs = require('fs'); const path = require('path'); const sdk = path.resolve
 const a = process.argv.slice(2); fs.appendFileSync(path.join(sdk, 'adb.args'), a.join(' ') + '\\n');
 const port = (a[a.indexOf('-s') + 1] || '').replace('emulator-', '');
 const alive = () => { try { process.kill(Number(fs.readFileSync(path.join(sdk, 'emu-' + port + '.pid'), 'utf8')), 0); return true; } catch { return false; } };
+if (a.includes('getprop') && fs.existsSync(path.join(sdk, 'booting'))) { console.log(''); process.exit(0); }
 if (a.includes('getprop')) { if (!alive()) { console.error("adb: device 'emulator-" + port + "' not found"); process.exit(1); } console.log('1'); }
 if (a.includes('emu') && a.includes('kill')) { try { process.kill(Number(fs.readFileSync(path.join(sdk, 'emu-' + port + '.pid'), 'utf8')), 'SIGTERM'); } catch {} }
 `;
@@ -221,4 +222,36 @@ test('роли devops, tester, developer, user, dweller и скилл проце
     const t = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
     assert.match(t, /`mcfly emulator start`/, f); assert.match(t, /ANDROID_SERIAL/, f); assert.match(t, /`mcfly emulator stop`/, f);
   }
+});
+
+// итоговая проверка: агент обрывает команду через 2 минуты — повторный start должен ждать загрузки, а не отвечать «готово» сразу
+test('повторный start при ещё не загруженном эмуляторе ждёт загрузки; не дождался — ошибка и эмулятор погашен', async () => {
+  const { emulatorStart, emulatorList } = await import('../src/emulator.js');
+  const sdk = fakeSdk(); const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-'); const env = { ...process.env, ANDROID_HOME: sdk };
+  const r = await emulatorStart({ cfg: cfgWith(), dir, mainDir: dir, logsDir, env, sleep });
+  fs.writeFileSync(path.join(sdk, 'booting'), '');
+  const again = await emulatorStart({ cfg: cfgWith({ ready_seconds: 4 }), dir, mainDir: dir, logsDir, env, sleep });
+  assert.match(again.error || '', /не загрузился за 4 с/);
+  assert.ok(await waitDead(r.pid)); assert.deepEqual(emulatorList({ logsDir }), []);
+});
+
+test('запись, чей процесс жив, но не узнан как эмулятор, остаётся: эмулятор не теряет хозяина', async () => {
+  const { emulatorStop } = await import('../src/emulator.js');
+  const { spawn } = await import('node:child_process'); const { procInfo } = await import('../src/stand.js');
+  const crypto = await import('node:crypto');
+  const logsDir = tmp('mcfly-elogs-'); const dir = tmp('mcfly-edir-');
+  const p = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); p.unref();
+  await new Promise((r) => setTimeout(r, 200));
+  const f = path.join(logsDir, `emulator-${crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8)}.pid`);
+  fs.writeFileSync(f, JSON.stringify({ pid: p.pid, started: procInfo(p.pid).started, port: 5554, dir, avd: 'x' }));
+  assert.equal(emulatorStop({ logsDir, dir }).stopped, false);
+  assert.ok(fs.existsSync(f), 'запись осталась'); process.kill(-p.pid, 'SIGTERM');
+});
+
+test('тексты для владельца не советуют sdk.dir в local.properties (его mcfly не читает)', () => {
+  for (const f of ['src/emulator.js', 'src/doctor.js', 'templates/config.yaml']) assert.doesNotMatch(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /sdk\.dir/, f);
+});
+
+test('правила ролей: mcfly emulator start — с увеличенным сроком команды (агент обрывает команду через 2 минуты)', () => {
+  for (const f of ['agents/devops.md', 'agents/tester.md', 'agents/developer.md', 'agents/user.md', 'agents/dweller.md', 'skills/mcfly-process/SKILL.md']) assert.match(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /mcfly emulator start[^\n]*timeout[^\n]*600000/, f);
 });

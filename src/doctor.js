@@ -98,7 +98,7 @@ export function doctor({ projectDir, probe = false, log = console.log, launchctl
   if (cfg?.emulator?.avd) {
     // 0.29.0 (F84): эмулятор из emulator.avd — есть SDK с emulator и adb, и такой эмулятор в нём заведён
     const sdk = findSdk({ env, mainDir: projectDir, home });
-    if (!sdk) add(false, 'эмулятор Android: не найден Android SDK с emulator и platform-tools/adb', 'поставьте SDK или укажите ANDROID_HOME (или sdk.dir в local.properties)');
+    if (!sdk) add(false, 'эмулятор Android: не найден Android SDK с emulator и platform-tools/adb', 'поставьте SDK в ~/Library/Android/sdk или укажите ANDROID_HOME в окружении mcfly');
     else {
       const r = spawnSync(path.join(sdk, 'emulator', 'emulator'), ['-list-avds'], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, ...env } });
       const avds = String(r.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);

@@ -33,7 +33,7 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } 
 const within = (p, dir) => { const d = dir && real(dir); return !!d && (p === d || p.startsWith(d + path.sep)); };
 /**
  * Android SDK, где есть и emulator, и adb: ANDROID_HOME, ANDROID_SDK_ROOT, ~/Library/Android/sdk.
- * Программу SDK mcfly запускает мимо проверки разрешений — поэтому не из мест, куда пишут агенты: не по sdk.dir из local.properties
+ * Программу SDK mcfly запускает мимо проверки разрешений — поэтому не из мест, куда пишут агенты: не по пути из local.properties
  * проекта, не из каталога проекта (и его worktree) и не из временной папки (ссылки раскрываются).
  */
 export function findSdk({ env = process.env, mainDir = '', home = os.homedir(), exists = fs.existsSync } = {}) {
@@ -72,11 +72,11 @@ export async function emulatorStart({ cfg, dir, mainDir, logsDir, env = process.
   const avd = cfg.emulator?.avd || '';
   if (!avd || !AVD_NAME.test(avd)) return { error: `эмулятор не настроен: ${avd ? `имя «${avd}» в emulator.avd недопустимо (только буквы, цифры, «.», «_», «-»)` : 'нет emulator.avd в mcfly/config.yaml'} — настройку добавляет владелец` };
   const sdk = findSdk({ env, mainDir, ...(home ? { home } : {}) });
-  if (!sdk) return { error: 'эмулятор не настроен: не найден Android SDK с emulator и platform-tools/adb (ANDROID_HOME, sdk.dir в local.properties или ~/Library/Android/sdk) — ставит владелец' };
+  if (!sdk) return { error: 'эмулятор не настроен: не найден Android SDK с emulator и platform-tools/adb (ANDROID_HOME, ANDROID_SDK_ROOT или ~/Library/Android/sdk) — ставит владелец' };
   ensureDir(logsDir); const f = files(logsDir, dir);
   const old = readRec(f.pid);
-  // эмулятор этого каталога уже работает — отдаём его, не перезапускаем
-  if (mine(old)) return { serial: serialOf(old.port), port: old.port, pid: old.pid, log: f.log, already: true };
+  // эмулятор этого каталога уже работает — не перезапускаем, но ждём загрузки: прошлый start мог оборваться по сроку команды агента
+  if (mine(old)) return waitBoot({ cfg, sdk, env, sleep, logsDir, dir, log: f.log, port: old.port, pid: old.pid, already: true });
   const t = now();
   const taken = new Set(allRecs(logsDir).filter(({ file, rec }) => file !== f.pid && (mine(rec) || (!rec?.pid && Number(rec?.reserved_at) > t - RESERVE_MS))).map(({ rec }) => rec.port));
   let port = 0;
@@ -91,22 +91,29 @@ export async function emulatorStart({ cfg, dir, mainDir, logsDir, env = process.
   let exited = false; child.on('exit', () => { exited = true; }); child.on('error', () => { exited = true; });
   child.unref();
   writeOwn(f.pid, JSON.stringify({ pid: child.pid, started: procInfo(child.pid)?.started || '', port, dir, avd }));
-  const wait = cfg.emulator.ready_seconds;
+  return waitBoot({ cfg, sdk, env, sleep, logsDir, dir, log: f.log, port, pid: child.pid, exited: () => exited });
+}
+
+/** Ждёт sys.boot_completed не дольше emulator.ready_seconds; не дождался или эмулятор умер — гасит его и отвечает ошибкой с журналом. */
+async function waitBoot({ cfg, sdk, env, sleep, logsDir, dir, log, port, pid, already = false, exited = () => false }) {
+  const serial = serialOf(port); const wait = cfg.emulator.ready_seconds;
+  const dead = () => exited() || !procInfo(pid);
   for (let i = 0; i < Math.ceil((wait * 1000) / CHECK_MS); i += 1) {
-    await sleep(CHECK_MS);
-    if (exited || !procInfo(child.pid)) break;
+    if (dead()) break;
     const r = spawnSync(tools(sdk).adb, ['-s', serial, 'shell', 'getprop', 'sys.boot_completed'], { env, encoding: 'utf8', timeout: 10_000 });
-    if (String(r.stdout || '').trim() === '1') return { serial, port, pid: child.pid, log: f.log };
+    if (String(r.stdout || '').trim() === '1') return { serial, port, pid, log, ...(already ? { already } : {}) };
+    await sleep(CHECK_MS);
   }
-  const died = exited || !procInfo(child.pid);
+  const died = dead();
   emulatorStop({ logsDir, dir, sdk });
-  const tail = readText(f.log).trim().split('\n').slice(-5).join('\n');
+  const tail = readText(log).trim().split('\n').slice(-5).join('\n');
   return { error: `${died ? 'эмулятор завершился, не загрузившись' : `эмулятор не загрузился за ${wait} с`}${tail ? `; журнал:\n${tail}` : ''}` };
 }
 
 function stopRec(file, rec, sdk) {
-  try { fs.rmSync(file, { force: true }); } catch {}
-  if (!mine(rec)) return false;
+  // запись живого, но не узнанного процесса оставляем: удалив её, mcfly потерял бы эмулятор, который потом никто не погасит
+  if (!mine(rec)) { if (!ours(rec)) fs.rmSync(file, { force: true }); return false; }
+  fs.rmSync(file, { force: true });
   if (sdk) spawnSync(tools(sdk).adb, ['-s', serialOf(rec.port), 'emu', 'kill'], { encoding: 'utf8', timeout: 10_000 });
   try { process.kill(-rec.pid, 'SIGTERM'); } catch {}
   return true;
