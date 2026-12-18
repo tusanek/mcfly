@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { ensureDir, readText } from './util.js';
+import { ensureDir, openOwn, writeOwn, readOwn } from './util.js';
 import { procInfo, readRec, ours, portOpen } from './stand.js';
 
 /** Имя эмулятора (AVD): из него mcfly собирает команду сам, поэтому только безопасные знаки. */
@@ -18,16 +18,6 @@ const key = (dir) => crypto.createHash('sha1').update(path.resolve(dir)).digest(
 const files = (logsDir, dir) => ({ pid: path.join(logsDir, `emulator-${key(dir)}.pid`), log: path.join(logsDir, `emulator-${key(dir)}.log`) });
 const tools = (sdk) => ({ emulator: path.join(sdk, 'emulator', 'emulator'), adb: path.join(sdk, 'platform-tools', 'adb') });
 const serialOf = (port) => `emulator-${port}`;
-/**
- * Новый файл в mcfly/logs: туда пишут агенты, и ссылка (символическая или жёсткая) на этом месте вела бы к чужому файлу.
- * Что лежит на месте — удаляем, файл создаём заново и только если места никто не занял (O_EXCL), по ссылке не переходим.
- */
-function openOwn(file) {
-  fs.rmSync(file, { force: true });
-  const c = fs.constants;
-  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW, 0o644);
-}
-const writeOwn = (file, data) => { const fd = openOwn(file); try { fs.writeSync(fd, data); } finally { fs.closeSync(fd); } };
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const within = (p, dir) => { const d = dir && real(dir); return !!d && (p === d || p.startsWith(d + path.sep)); };
@@ -106,7 +96,7 @@ async function waitBoot({ cfg, sdk, env, sleep, logsDir, dir, log, port, pid, al
   }
   const died = dead();
   emulatorStop({ logsDir, dir, sdk });
-  const tail = readText(log).trim().split('\n').slice(-5).join('\n');
+  const tail = readOwn(log).trim().split('\n').slice(-5).join('\n');
   return { error: `${died ? 'эмулятор завершился, не загрузившись' : `эмулятор не загрузился за ${wait} с`}${tail ? `; журнал:\n${tail}` : ''}` };
 }
 

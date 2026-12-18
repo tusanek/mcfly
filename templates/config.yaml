@@ -114,6 +114,12 @@ worktree:
 #   avd: pixel_api36
 #   ready_seconds: 180   # сколько ждать полной загрузки
 
+# Переменные из mcfly/.env (0.29.2): mcfly берёт только токены (telegram.token_env, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY,
+# TRACKER_TOKEN, TRACKER_ORG_ID) и ANDROID_HOME / ANDROID_SDK_ROOT. Другие переменные файла — только перечисленные здесь,
+# после подтверждения в терминале: mcfly trust (mcfly передаёт их claude прогона, стенду, эмулятору и git). mcfly doctor назовёт пропущенные.
+# env:
+#   allow: [JAVA_HOME]
+
 # Действия владельца кнопками в Telegram (0.6.0) — по желанию; см. README «Действия владельца в Telegram»
 # actions:
 #   deploy:

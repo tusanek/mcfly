@@ -6,6 +6,22 @@ export function exists(p) { try { fs.accessSync(p); return true; } catch { retur
 export function readText(p, fallback = '') { try { return fs.readFileSync(p, 'utf8'); } catch { return fallback; } }
 export function writeText(p, s) { ensureDir(path.dirname(p)); fs.writeFileSync(p, s); }
 export function appendText(p, s) { ensureDir(path.dirname(p)); fs.appendFileSync(p, s); }
+/**
+ * Новый файл там, куда пишут агенты (mcfly/logs): ссылка (символическая или жёсткая) на этом месте вела бы к чужому файлу.
+ * Что лежит на месте — удаляем, файл создаём заново и только если места никто не занял (O_EXCL), по ссылке не переходим.
+ * 0.29.0 — у эмулятора, с 0.29.1 общий: и у стенда.
+ */
+export function openOwn(file) {
+  fs.rmSync(file, { force: true });
+  const c = fs.constants;
+  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW, 0o644);
+}
+export function writeOwn(file, data) { const fd = openOwn(file); try { fs.writeSync(fd, data); } finally { fs.closeSync(fd); } }
+/** Текст своего файла оттуда же: не по ссылке и не файл со вторым именем (жёсткая ссылка на чужой) — иначе ''. Хвост журнала уходит агенту в ответе. */
+export function readOwn(file) {
+  let fd; try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return ''; }
+  try { const st = fs.fstatSync(fd); return st.isFile() && st.nlink === 1 ? fs.readFileSync(fd, 'utf8') : ''; } catch { return ''; } finally { fs.closeSync(fd); }
+}
 export function readJson(p, fallback = null) {
   const t = readText(p, '');
   if (!t.trim()) return fallback;

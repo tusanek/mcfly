@@ -44,6 +44,8 @@ export const DEFAULT_CONFIG = {
   stand: { command: '', port: 8791, ready_seconds: 20, path: '/' },
   // Эмулятор Android (0.29.0, F84): avd — имя эмулятора, mcfly emulator start|stop; ready_seconds — сколько ждать полной загрузки
   emulator: { avd: '', ready_seconds: 180 },
+  // Переменные mcfly/.env сверх стандартных (0.29.2): allow — имена, например [JAVA_HOME]; действуют после mcfly trust
+  env: { allow: [] },
   // Житель (0.23.0): проходит весь продукт как владелец раз в every_runs удачных прогонов; 0 — только по просьбе («проживи» в боте)
   dweller: { every_runs: 0 },
   // Размер требований OpenSpec (0.25.0): длиннее requirement_max знаков или файл больше file_max_kb КБ — предупреждение и строка в контексте; 0 — не проверять
@@ -134,6 +136,7 @@ export function validate(cfg) {
   if (typeof cfg.stand?.path !== 'string' || !/^\/\S*$/.test(cfg.stand.path)) errors.push('stand.path: адрес экрана после порта, с / и без пробелов, например /#tgWebAppData=x');
   if (typeof cfg.emulator?.avd !== 'string' || (cfg.emulator.avd && !AVD_NAME.test(cfg.emulator.avd))) errors.push('emulator.avd: имя эмулятора — только буквы, цифры, «.», «_», «-» (список: emulator -list-avds)');
   if (!(cfg.emulator?.ready_seconds > 0)) errors.push('emulator.ready_seconds: должно быть больше 0');
+  if (!Array.isArray(cfg.env?.allow) || cfg.env.allow.some((x) => typeof x !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(x))) errors.push('env.allow: список имён переменных из mcfly/.env, например [JAVA_HOME]');
   if (typeof cfg.samples?.dark !== 'boolean') errors.push('samples.dark: true или false (false — снимать только светлую тему)');
   if (typeof cfg.samples?.browser !== 'string') errors.push('samples.browser: путь к Chrome или Chromium строкой; пусто — найти самому');
   else if (cfg.samples.browser && !BROWSER_NAME.test(path.basename(cfg.samples.browser))) errors.push(`samples.browser: «${cfg.samples.browser}» — не Chrome и не Chromium (нужен исполняемый файл, например …/Google Chrome.app/Contents/MacOS/Google Chrome)`);

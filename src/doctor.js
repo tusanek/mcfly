@@ -4,7 +4,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { paths } from './state.js';
 import { loadConfig } from './config.js';
-import { loadEnv } from './env.js';
+import { loadEnv, skippedKeys } from './env.js';
 import { exists } from './util.js';
 import { MCFLY_ROOT } from './prompt.js';
 import { cleanEnv } from './claude.js';
@@ -26,6 +26,7 @@ export function doctor({ projectDir, probe = false, log = console.log, launchctl
   const checks = [];
   const add = (ok, label, hint = '') => checks.push({ ok: !!ok, label, hint });
   add(exists(p.config), 'mcfly/config.yaml', 'выполните mcfly init');
+  { const sk = skippedKeys(projectDir); if (sk.length) add(false, `mcfly/.env: не взяты ${sk.join(', ')} — mcfly берёт из файла только токены и разрешённые переменные`, 'нужна такая переменная — впишите её в env.allow в mcfly/config.yaml и подтвердите в терминале: mcfly trust'); }
   let cfg = null;
   try { cfg = loadConfig(p.config); add(true, 'конфигурация валидна'); } catch (e) { add(false, 'конфигурация валидна', e.message); }
   const node = ver('node', ['-v']); add(node, `node ${node || ''}`);
