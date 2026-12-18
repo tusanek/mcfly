@@ -20,14 +20,14 @@ const standUrl = (cfg, port) => `http://localhost:${port}${cfg.stand.path || '/'
 const key = (dir) => crypto.createHash('sha1').update(path.resolve(dir)).digest('hex').slice(0, 8);
 const files = (logsDir, dir) => ({ pid: path.join(logsDir, `stand-${key(dir)}.pid`), log: path.join(logsDir, `stand-${key(dir)}.log`) });
 /** Время запуска и группа процесса по ps: номер процесса из файла мог достаться чужому — гасим, только если всё совпало. */
-function procInfo(pid) {
+export function procInfo(pid) {
   const r = spawnSync('ps', ['-o', 'pgid=,lstart=', '-p', String(pid)], { encoding: 'utf8' });
   const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(String(r.stdout || ''));
   return m ? { pgid: Number(m[1]), started: m[2] } : null;
 }
-const readRec = (f) => { try { const r = JSON.parse(fs.readFileSync(f, 'utf8')); return r && typeof r === 'object' ? r : null; } catch { return null; } };
+export const readRec = (f) => { try { const r = JSON.parse(fs.readFileSync(f, 'utf8')); return r && typeof r === 'object' ? r : null; } catch { return null; } };
 /** Свой ли это ещё стенд: та же группа (лидер — он сам) и то же время запуска. */
-const ours = (rec) => { if (!(Number.isInteger(rec?.pid) && rec.pid > 0)) return false; const i = procInfo(rec.pid); return !!i && i.pgid === rec.pid && i.started === rec.started; };
+export const ours = (rec) => { if (!(Number.isInteger(rec?.pid) && rec.pid > 0)) return false; const i = procInfo(rec.pid); return !!i && i.pgid === rec.pid && i.started === rec.started; };
 /** Запись занимает порт: стенд жив или только что запускается (порт забронирован, процесса ещё нет). */
 const holds = (rec, now) => ours(rec) || (!rec?.pid && Number(rec?.reserved_at) > now - RESERVE_MS);
 
@@ -38,7 +38,7 @@ function allRecs(logsDir) {
   return names.map((n) => ({ file: path.join(logsDir, n), rec: readRec(path.join(logsDir, n)) }));
 }
 
-function portOpen(port, host = '127.0.0.1') {
+export function portOpen(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
     const s = net.connect({ port, host });
     s.once('connect', () => { s.destroy(); resolve(true); });

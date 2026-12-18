@@ -1,3 +1,6 @@
 node_modules/
 *.log
 .DS_Store
+
+# фальшивый Android SDK тестов эмулятора (0.29.0)
+test/.fake-sdk/

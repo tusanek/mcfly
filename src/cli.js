@@ -92,6 +92,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   trust                                         подтвердить run.allow и stand.command (только в терминале владельца)
   dweller request [--text …] | done | status    житель: пройти весь продукт как владелец в ближайший прогон
   stand start [--project <каталог>] | stop     стенд для сверки вида: сервер из stand.command (порт stand.port), остановка
+  emulator start|stop [--project <каталог>]    эмулятор Android из emulator.avd: запуск без окна до полной загрузки (ответ — ANDROID_SERIAL), остановка
   samples shoot <изменение> [--light] [--project <каталог>]   снять картинки образцов design/samples/<изменение>/NN.html → NN-light.png, NN-dark.png (--light или samples.dark: false — без тёмной)
   worktree link                                 в своём worktree: ссылки на общие папки основного каталога (worktree.shared, например node_modules)
   finding add --text <t> [--evidence <t>]        находка для доработки самого mcfly (не проекта); владелец решает в боте, передавать ли
@@ -647,6 +648,23 @@ export async function main(argv) {
       const r = await standStart({ cfg: mcfg, dir: base, logsDir });
       if (r.error) { console.error(r.error); return 1; }
       log(`${r.already ? 'Стенд этого каталога уже запущен' : 'Стенд'}: ${r.url} (код из ${base}, журнал ${r.log}). Стенд свой у этого каталога: открывай в Playwright именно этот адрес, у других участников свои порты. Закончил — mcfly stand stop из этого же каталога.${(mcfg.stand.path || '/') === '/' ? ' Если экран без параметров входа не грузится — их задаёт владелец в stand.path (mcfly/config.yaml); скажи лиду, адрес из старых журналов не ищи.' : ''}`);
+      return 0;
+    }
+    case 'emulator': {
+      // 0.29.0 (F84): эмулятор Android — запускает mcfly (субагенту фоновый запуск отклоняют), свой у каждого каталога работы
+      const { emulatorStart, emulatorStop, findSdk } = await import('./emulator.js');
+      const { mainCheckout } = await import('./shift-git.js');
+      const base = hereDir(values, projectDir);
+      const mine = gitCommon(process.cwd());
+      if (values.project ? (!mine || gitCommon(base) !== mine) : (mine && gitCommon(base) !== mine)) { console.error(`--project ${values.project}: каталог другого репозитория — эмулятор только из своего проекта или его worktree`); return 1; }
+      const main = mainCheckout(base); const logsDir = paths(main).logs;
+      const mcfg = loadConfig(paths(main).config);
+      const others = (list) => (list.length ? ` Эмуляторы других каталогов не тронуты: ${list.map((e) => `${e.dir || '?'} (${e.serial})`).join(', ')}.` : '');
+      if (sub === 'stop') { const r = emulatorStop({ logsDir, dir: base, sdk: findSdk({ mainDir: main }) }); log(`${r.stopped ? `Эмулятор каталога ${base} остановлен (${r.serial}).` : `Эмулятор из каталога ${base} не был запущен.`}${others(r.others)}`); return 0; }
+      if (sub !== 'start') { console.error('mcfly emulator start [--project <каталог>] | stop'); return 1; }
+      const r = await emulatorStart({ cfg: mcfg, dir: base, mainDir: main, logsDir });
+      if (r.error) { console.error(`${r.error}. Скажи лиду: это попадёт в отчёт.`); return 1; }
+      log(`${r.already ? 'Эмулятор этого каталога уже запущен' : 'Эмулятор загружен'}: ANDROID_SERIAL=${r.serial} (${mcfg.emulator.avd}, журнал ${r.log}). Указывай его в adb (adb -s ${r.serial} …) и в сборке (ANDROID_SERIAL=${r.serial} ./gradlew …), чтобы не задеть подключённый телефон. Эмулятор свой у этого каталога; закончил — mcfly emulator stop из этого же каталога.`);
       return 0;
     }
     case 'worktree': {
