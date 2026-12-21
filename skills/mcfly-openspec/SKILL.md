@@ -13,7 +13,7 @@ description: Как команда mcfly работает с OpenSpec — ком
 - `openspec new change <имя> --goal "<цель>"` — создать изменение.
 - `openspec status --all --json` — состояние артефактов.
 - `openspec validate <имя> --strict`, `openspec validate --all --strict --json` — проверка.
-- `openspec archive <имя> --yes` — архивация (только devops, строго по одному).
+- `openspec archive <имя> --yes` — архивация (только devops, строго по одному). Новая область требований получает заглушку «TBD - created by archiving…» в `## Purpose`, и `openspec validate --all --strict` на ней краснеет: devops заполняет Purpose в том же коммите. Заглушка осталась с прошлого прогона (в журнале «заглушка Purpose после архивации») — заполнить её в этом прогоне, а не оставлять как чужую.
 Слэш-команды `/opsx:*` — для интерактивных сессий; в прогонах используйте CLI и пишите артефакты по шаблонам схемы проекта (`openspec/schemas/` или встроенная spec-driven).
 
 ## Формат дельт

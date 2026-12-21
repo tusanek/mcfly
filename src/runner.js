@@ -7,7 +7,7 @@ import { rememberDeclinedCondense } from './specs.js';
 import { loadConfig, autoDefault, maxChanges } from './config.js';
 import { loadEnv } from './env.js';
 import { matchSlot, parseSlot } from './window.js';
-import { buildClaudeArgs, runProcess, parseResult, cleanEnv, summarizeEvent, maskSecrets, permissionDenial, denialTracker, denialsSection, apiRetryWatch, rateLimitInfo } from './claude.js';
+import { buildClaudeArgs, runProcess, parseResult, cleanEnv, summarizeEvent, maskSecrets, permissionDenial, denialTracker, denialsSection, apiRetryWatch, rateLimitInfo, sleptMidRun } from './claude.js';
 import { chainDecision } from './chain.js';
 import { buildContext } from './context.js';
 import { buildLeadPrompt, MCFLY_ROOT } from './prompt.js';
@@ -29,6 +29,7 @@ import { standStopAll } from './stand.js';
 import { emulatorStopAll, findSdk } from './emulator.js';
 import { commandsTrusted, UNTRUSTED_COMMANDS, untrustedRun, binsUntrusted } from './trust.js';
 import { ensureDir, writeJson, appendText, readJson, readText, runId as makeRunId, fmtLocal, fmtShort, fmtDuration, pad2, truncate } from './util.js';
+import { readPower } from './power.js';
 
 /** Команда процесса по pid (ps) или null, если узнать не удалось. */
 function processCommand(pid) {
@@ -188,13 +189,16 @@ export function writeFallbackSummary({ projectDir, runDir, id, started, resultTe
 }
 
 /** Итог проверки планов (0.14.1): отложенные владельцем изменения ошибкой не считаются; failed — имена того, что не прошло. Вывод не разобрать — решает код выхода. */
+const PURPOSE_STUB_RE = /Purpose section is still a placeholder|TBD - created by archiving/i;
 export function validateVerdict(stdout, status, paused = []) {
   let items;
   try { items = JSON.parse(stdout).items; } catch { /* не JSON — ниже по коду выхода */ }
   if (!Array.isArray(items)) return { ok: status === 0, failed: [], skipped: [] };
   const bad = items.filter((i) => i && i.valid === false);
   const isSkipped = (i) => i.type !== 'spec' && paused.includes(i.id);
-  const failed = bad.filter((i) => !isSkipped(i)).map((i) => (i.type === 'spec' ? `спецификация ${i.id}` : String(i.id)));
+  // 0.29.12 (F94): заглушку Purpose оставляет openspec archive в новой области — назвать её, чтобы её не сочли чужой поломкой
+  const stub = (i) => (i.issues || []).some((x) => PURPOSE_STUB_RE.test(x?.message || ''));
+  const failed = bad.filter((i) => !isSkipped(i)).map((i) => (i.type === 'spec' ? `спецификация ${i.id}${stub(i) ? ' (заглушка Purpose после архивации — заполнить)' : ''}` : String(i.id)));
   return { ok: failed.length === 0, failed, skipped: bad.filter(isSkipped).map((i) => String(i.id)) };
 }
 
@@ -226,6 +230,8 @@ export function telegramNotifier(cfg) {
   };
 }
 
+/** 0.29.11 (F93): заметка прогона о сне Mac; onBattery — питание на конце прогона (null — неизвестно). */
+export const sleepNote = (n, onBattery) => `Mac засыпал во время прогона (${n} раз${onBattery ? ', питание от аккумулятора' : ''})`;
 const FINISH_ICON = { ok: '✅', quota: '⏸', timeout: '⏱' };
 const runWhen = (record) => { const start = new Date(record.started_at); return record.slot || `${pad2(start.getHours())}:${pad2(start.getMinutes())}`; };
 /**
@@ -236,8 +242,9 @@ export function finishText(cfg, record) {
   if (['network', 'error'].includes(record.status)) return alertText(cfg, record);
   const head = `${FINISH_ICON[record.status] || 'ℹ️'} mcfly ${cfg.project}: прогон ${runWhen(record)}`;
   const took = fmtDuration(record.duration_ms || 0);
-  if (record.status === 'ok') return `${head} прошёл успешно, ${took}.`;
+  if (record.status === 'ok') return `${head} прошёл успешно, ${took}.${record.slept ? ' Mac засыпал во время прогона — подключите зарядку.' : ''}`;
   if (record.status === 'quota') return `${head} остановлен через ${took}: кончился лимит подписки. Команда продолжит с того же места, когда лимит обновится.`;
+  if (record.status === 'timeout' && record.slept) return `${head} остановлен через ${took}: ${record.note?.includes('аккумулятор') ? 'Mac работал от аккумулятора и засыпал' : 'Mac засыпал'} во время прогона — работа шла урывками и не уложилась в отведённое время. Подключите зарядку и не закрывайте крышку на ночь. Незаконченное подхватит следующий прогон.`;
   if (record.status === 'timeout') return `${head} остановлен через ${took}: не уложился в отведённое время. Незаконченное подхватит следующий прогон.`;
   return `${head} завершён: ${STATUS_RU[record.status] || record.status}, ${took}.`;
 }
@@ -347,7 +354,7 @@ export function afterLastSlot(now, slots) {
 }
 
 /** Прогон команды. mode: night (с проверкой окна слота) | day. */
-export async function run({ projectDir, mode = 'day', dryRun = false, now = new Date(), log = console.log, sleep = realSleep, notify = null, beforeAttempt = null, apiWatch = {}, startRun = spawnDayRun, chained = process.env.MCFLY_CHAINED === '1', changes = null }) {
+export async function run({ projectDir, mode = 'day', dryRun = false, now = new Date(), log = console.log, sleep = realSleep, notify = null, beforeAttempt = null, apiWatch = {}, startRun = spawnDayRun, chained = process.env.MCFLY_CHAINED === '1', changes = null, powerRun = undefined }) {
   const p = paths(projectDir);
   loadEnv(projectDir);
   const cfg = loadConfig(p.config);
@@ -418,11 +425,12 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const logStream = fs.createWriteStream(path.join(runDir, 'stdout.log'));
     const eventsStream = fs.createWriteStream(path.join(runDir, 'events.log'));
     const event = (s) => eventsStream.write(`${fmtLocal(new Date())} ${s}\n`);
+    let slept = 0; // 0.29.11 (F93): сколько раз Mac засыпал посреди ответа Claude
     let denials = 0; // отказы разрешений субагентам и лиду: иначе о них узнаём только из отчёта
     const denied = denialTracker(); // 0.28.2: кто, какая команда, причина — в отчёт прогона
     let watch = null; // сторож зависания на повторах API — свой на каждую попытку
     let usage = null; // доли лимитов подписки из последнего rate_limit_event
-    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; denied.line(line); const s = summarizeEvent(line); if (s) event(s); });
+    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); const s = summarizeEvent(line); if (s) event(s); });
     const stderrLines = lineSplitter((line) => event(`⚠ ${maskSecrets(line).trim().slice(0, 300)}`));
     const started = new Date();
     if (!trusted) { event(`⚠ ${UNTRUSTED_COMMANDS}`); log(`⚠ ${UNTRUSTED_COMMANDS}`); }
@@ -482,10 +490,12 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const committedByRunner = new Set(approvalMeta(projectDir));
     const dirty = dirtyFiles(projectDir, { exclude: STATE_PATHS }).filter((f) => !committedByRunner.has(f)).length;
     const unfinished = unfinishedWork(projectDir);
+    // 0.29.11 (F93): Mac засыпал — причина в итоге, а не «не уложился»; питание смотрим на конце прогона
+    const sleptNote = slept ? sleepNote(slept, process.platform === 'darwin' ? readPower({ run: powerRun }).onBattery : null) : '';
     const record = {
       id, mode, slot, started_at: started.toISOString(), ended_at: new Date().toISOString(), status: parsed.status, attempts, duration_ms: Date.now() - started.getTime(), exit_code: result.exitCode,
-      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
-      note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}${deniedList.length ? ` (${deniedList.slice(0, 3).map((d) => `${d.role}: ${truncate(d.command, 60)}`).join(', ')})` : ''}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
+      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, ...(slept ? { slept } : {}), subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
+      note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', sleptNote, shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}${deniedList.length ? ` (${deniedList.slice(0, 3).map((d) => `${d.role}: ${truncate(d.command, 60)}`).join(', ')})` : ''}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
         dirty ? `незакоммиченных файлов: ${dirty}` : '', unfinished.length ? `незакоммиченная работа в worktree: ${unfinished.map(describeWorktree).join(', ')}` : ''].filter(Boolean).join('; '),
     };
     // 0.16.1: план, изменённый в прогоне после быстрого одобрения, — на одобрение владельца (до решения о цепочке и до итога)

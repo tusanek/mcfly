@@ -10,7 +10,7 @@ import { MCFLY_ROOT } from './prompt.js';
 import { cleanEnv } from './claude.js';
 import { vpnStatus } from './vpn.js';
 import { isTrusted, hasActions } from './actions.js';
-import { mainBranchIssue, OBSOLETE_DENY, GUARD_DENY } from './init.js';
+import { mainBranchIssue, OBSOLETE_DENY, GUARD_DENY, WORKTREE_DENY } from './init.js';
 import { unsharedDeps } from './worktree.js';
 import { findSdk } from './emulator.js';
 import { findBrowser } from './shoot.js';
@@ -88,6 +88,9 @@ export function doctor({ projectDir, probe = false, log = console.log, launchctl
   // 0.29.4: без запретов //** агент в копии проекта читает mcfly/.env основного каталога
   const missing = deny ? GUARD_DENY.filter((r) => !deny.includes(r)) : [];
   if (missing.length) add(false, `.claude/settings.json: нет запретов ${missing.join(', ')} — агент в копии проекта прочтёт mcfly/.env и .env основного каталога`, 'выполните mcfly init — он допишет запреты');
+  // 0.29.10 (F92): без запрета git worktree remove --force агент молча стирает незакоммиченную работу в копии
+  const missingWt = deny ? WORKTREE_DENY.filter((r) => !deny.includes(r)) : [];
+  if (missingWt.length) add(false, `.claude/settings.json: нет запретов ${missingWt.join(', ')} — команда сможет удалить копию проекта вместе с незакоммиченной работой`, 'выполните mcfly init — он допишет запреты');
   if (stale.length) add(false, `.claude/settings.json: устаревшие запреты ${stale.join(', ')} (Claude Code их не применяет и предупреждает на каждом запуске)`, 'выполните mcfly init — он уберёт их, защиту даёт Edit(...)');
   if (cfg) {
     // 0.20.0: картинки образцов снимает mcfly samples shoot — нужен Chrome или Chromium

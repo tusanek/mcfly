@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { doctor } from '../src/doctor.js'; import { GUARD_DENY } from '../src/init.js';
+import { doctor } from '../src/doctor.js'; import { GUARD_DENY, WORKTREE_DENY } from '../src/init.js';
 import { bareProject, tmpDir, fakeScutil, trustProject } from './helpers.js';
 
 /** Проект, у которого в конфигурации свой claude и свой агент лида. */
@@ -63,6 +63,15 @@ test('doctor просит mcfly init, если в .claude/settings.json нет �
   const file = path.join(dir, '.claude', 'settings.json');
   fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ['Read(./.env)'] } }));
   assert.ok(doctor({ projectDir: dir, log: () => {} }).some((c) => !c.ok && c.label.includes('Read(//**/.env)') && /mcfly init/.test(c.hint)));
-  fs.writeFileSync(file, JSON.stringify({ permissions: { deny: GUARD_DENY } }));
+  fs.writeFileSync(file, JSON.stringify({ permissions: { deny: [...GUARD_DENY, ...WORKTREE_DENY] } }));
   assert.ok(!doctor({ projectDir: dir, log: () => {} }).some((c) => !c.ok && c.label.includes('нет запретов')));
+});
+
+test('doctor просит mcfly init, если нет запрета git worktree remove --force (0.29.10)', () => {
+  const dir = bareProject();
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: GUARD_DENY } }));
+  const bad = doctor({ projectDir: dir, log: () => {} }).filter((c) => !c.ok && c.label.includes('нет запретов'));
+  assert.equal(bad.length, 1, JSON.stringify(bad));
+  assert.ok(bad[0].label.includes('worktree remove') && /незакоммиченной/.test(bad[0].label) && /mcfly init/.test(bad[0].hint));
 });

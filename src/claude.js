@@ -136,6 +136,17 @@ export function parseResult({ exitCode, stdout, stderr, timedOut, aborted = null
   };
 }
 
+/**
+ * 0.29.11 (F93): Claude Code пишет «API Error: Your computer went to sleep mid-response», когда Mac уснул посреди ответа.
+ * caffeinate -i не держит Mac на аккумуляторе: прогон шёл урывками и вставал по лимиту времени, а итог говорил «не уложился».
+ */
+export function sleptMidRun(line) {
+  if (!/went to sleep/i.test(line)) return false;
+  let ev; try { ev = JSON.parse(line); } catch { return false; }
+  if (ev.type !== 'assistant') return false;
+  return (ev.message?.content || []).some((c) => c.type === 'text' && /computer went to sleep/i.test(c.text || ''));
+}
+
 const DENIAL_RE = /permission[^\n]{0,200}(denied|отклон)|denied by the claude code|auto mode classifier/i;
 /** Текст отказа разрешения из результата инструмента (tool_result с is_error) или null. */
 export function permissionDenial(line) {
@@ -173,8 +184,21 @@ export function denialTracker() {
   };
 }
 
+/** 0.29.13 (F95): причины отказов проверки разрешений Claude Code — по-русски; незнакомая остаётся как есть с пометкой. */
+const DENIAL_REASON_RU = {
+  'destructive or unwanted actions': 'разрушительное или нежеланное действие',
+  'sensitive information leakage': 'риск утечки секретов или личных данных',
+  'classifier unavailable': 'проверка разрешений не ответила (сбой на стороне Claude, команда не выполнена)',
+  'unsanctioned communication': 'отправка данных наружу без разрешения',
+};
+export const denialReasonRu = (reason) => {
+  const r = String(reason || '').trim();
+  if (!r) return '';
+  return DENIAL_REASON_RU[r.toLowerCase()] || (/[а-яё]/i.test(r) ? r : `${r} (причина Claude Code, без перевода)`);
+};
+
 /** 0.28.2: раздел отчёта прогона об отказах разрешений — пишет mcfly, а не команда. */
-export const denialsSection = (list) => (list.length ? `\n## Отказы разрешений (записал mcfly по журналу прогона)\n${list.map((d) => `- ${d.role}: \`${d.command.replace(/`/g, "'")}\`${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}\n` : '');
+export const denialsSection = (list) => (list.length ? `\n## Отказы разрешений (записал mcfly по журналу прогона)\n${list.map((d) => `- ${d.role}: \`${d.command.replace(/`/g, "'")}\`${d.reason ? ` — ${denialReasonRu(d.reason)}` : ''}`).join('\n')}\n` : '');
 
 /** Краткая человекочитаемая строка по событию stream-json (или null, если событие неинтересно). */
 export function summarizeEvent(line) {

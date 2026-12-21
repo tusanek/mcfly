@@ -21,6 +21,8 @@ export const OBSOLETE_DENY = ['Write(./mcfly/config.yaml)', 'Write(./mcfly/.env)
  */
 export const GUARD_DENY = ['Read(//**/.env)', 'Edit(//**/.env)', 'Read(//**/.env.*)', 'Edit(//**/.env.*)', 'Edit(//**/mcfly/config.yaml)',
   'Bash(git push * --force*)', 'Bash(git push * -f*)', 'Bash(git push * +*)'];
+/** 0.29.10 (F92): лид удалял копии разработчиков с --force без отказа обычного удаления — ключ молча стирает незакоммиченную работу. */
+export const WORKTREE_DENY = ['Bash(git *worktree remove*--force*)', 'Bash(git *worktree remove* -f*)'];
 export function mergeSettings(existing, template) {
   const out = { ...template, ...existing, permissions: { ...(existing.permissions || {}) } }; // значения пользователя главнее шаблона
   const deny = [...new Set([...(existing.permissions?.deny || []), ...(template.permissions?.deny || [])])].filter((r) => !OBSOLETE_DENY.includes(r));

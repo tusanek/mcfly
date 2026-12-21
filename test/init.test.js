@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { GUARD_DENY, init, upsertSection, mergeSettings, ensureGitignore } from '../src/init.js';
+import { GUARD_DENY, WORKTREE_DENY, init, upsertSection, mergeSettings, ensureGitignore } from '../src/init.js';
 import { tmpDir } from './helpers.js';
 import { parseConfig } from '../src/config.js';
 
@@ -83,4 +83,16 @@ test('шаблон закрывает .env и config.yaml из копий про
   // прежние правила остаются: git push --force без аргументов перед флагом ловит только старый шаблон
   for (const rule of ['Bash(git push --force*)', 'Read(./mcfly/.env)']) assert.ok(tpl.permissions.deny.includes(rule), rule);
   assert.ok(tpl.permissions.allow.includes('Bash(mcfly emulator type *)'), 'ввод текста на эмулятор (0.29.5)');
+});
+
+test('шаблон запрещает git worktree remove --force и -f в любом месте команды (0.29.10)', () => {
+  const tpl = JSON.parse(fs.readFileSync(new URL('../templates/settings.json', import.meta.url), 'utf8'));
+  for (const rule of WORKTREE_DENY) assert.ok(tpl.permissions.deny.includes(rule), rule);
+  // правило Claude Code: * — любые символы; проверяем те же шаблоны простым переводом в регулярное выражение
+  const re = (rule) => new RegExp(`^${rule.slice(5, -1).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+  const hit = (cmd) => WORKTREE_DENY.some((r) => re(r).test(cmd));
+  for (const cmd of ['git worktree remove --force /tmp/x', 'git -C /p worktree remove --force .claude/worktrees/agent-a1', 'git -C /p worktree remove .claude/worktrees/agent-a1 --force', 'git -C /p worktree remove -f /tmp/x'])
+    assert.ok(hit(cmd), cmd);
+  for (const cmd of ['git -C /p worktree remove .claude/worktrees/agent-a1', 'git worktree remove /tmp/mcfly-tester-fix', 'git worktree add /tmp/x change/a'])
+    assert.ok(!hit(cmd), cmd);
 });
