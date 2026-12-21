@@ -136,6 +136,17 @@ export function parseResult({ exitCode, stdout, stderr, timedOut, aborted = null
   };
 }
 
+/**
+ * 0.29.11 (F93): Claude Code пишет «API Error: Your computer went to sleep mid-response», когда Mac уснул посреди ответа.
+ * caffeinate -i не держит Mac на аккумуляторе: прогон шёл урывками и вставал по лимиту времени, а итог говорил «не уложился».
+ */
+export function sleptMidRun(line) {
+  if (!/went to sleep/i.test(line)) return false;
+  let ev; try { ev = JSON.parse(line); } catch { return false; }
+  if (ev.type !== 'assistant') return false;
+  return (ev.message?.content || []).some((c) => c.type === 'text' && /computer went to sleep/i.test(c.text || ''));
+}
+
 const DENIAL_RE = /permission[^\n]{0,200}(denied|отклон)|denied by the claude code|auto mode classifier/i;
 /** Текст отказа разрешения из результата инструмента (tool_result с is_error) или null. */
 export function permissionDenial(line) {

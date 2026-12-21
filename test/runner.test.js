@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
-import { run, acquireLock, releaseLock, commitRunState, recordRun, writeFallbackSummary, currentRun, validateVerdict, validateNote } from '../src/runner.js';
+import { run, finishText, sleepNote, acquireLock, releaseLock, commitRunState, recordRun, writeFallbackSummary, currentRun, validateVerdict, validateNote } from '../src/runner.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { paths } from '../src/state.js';
 import { readMetrics } from '../src/metrics.js';
@@ -460,4 +460,28 @@ test('0.17.4: после обрыва повтор не запускается, 
       assert.match(readRecord(p, r.id).note, /повтор не запущен/);
     } else { assert.equal(r.status, 'ok'); assert.deepEqual(waits, [pause * 60_000]); }
   }
+});
+
+test('0.29.11 (F93): Mac уснул посреди ответа — счёт в result.json, заметка с питанием, итог называет сон', async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const sleptLine = { type: 'assistant', message: { content: [{ type: 'text', text: 'API Error: Your computer went to sleep mid-response. The response above may be incomplete.' }] } };
+  const quoted = { type: 'user', message: { content: [{ type: 'tool_result', content: 'grep: Your computer went to sleep mid-response' }] } };
+  fakeClaude(dir, { lines: [sleptLine, quoted, sleptLine, resultEvent()] });
+  const powerRun = (bin) => (bin === 'pmset' ? "Now drawing from 'Battery Power'\n" : null);
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async () => {}, powerRun });
+  const rec = readRecord(p, r.id);
+  assert.equal(rec.slept, 2, 'строка из вывода инструмента не считается');
+  if (process.platform === 'darwin') assert.match(rec.note, /Mac засыпал во время прогона \(2 раз, питание от аккумулятора\)/);
+  else assert.match(rec.note, /Mac засыпал во время прогона \(2 раз\)/);
+  assert.match(finishText({ project: 'demo' }, rec), /прошёл успешно, .*\. Mac засыпал во время прогона — подключите зарядку\.$/);
+});
+
+test('0.29.11 (F93): итог прогона, вставшего по времени из-за сна Mac', () => {
+  const base = { status: 'timeout', slot: '02:00', duration_ms: 3 * 3600_000, started_at: new Date().toISOString() };
+  const cfg = { project: 'demo' };
+  assert.match(finishText(cfg, base), /не уложился в отведённое время\. Незаконченное/);
+  const batt = finishText(cfg, { ...base, slept: 1, note: `exit 143; ${sleepNote(1, true)}` });
+  assert.match(batt, /Mac работал от аккумулятора и засыпал во время прогона — работа шла урывками/);
+  assert.match(batt, /Подключите зарядку/);
+  assert.match(finishText(cfg, { ...base, slept: 3, note: sleepNote(3, null) }), /: Mac засыпал во время прогона/);
 });
