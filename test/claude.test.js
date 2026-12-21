@@ -80,3 +80,14 @@ test('0.5.2: отказ разрешения распознаётся в рез�
   assert.equal(permissionDenial(toolResult('Error: file not found')), null, 'обычная ошибка инструмента — не отказ');
   assert.equal(permissionDenial(toolResult('Permission ... denied', false)), null, 'без is_error — не отказ');
 });
+
+test('0.29.13 (F95): причины отказов разрешений по-русски, незнакомая — как есть с пометкой', async () => {
+  const { denialReasonRu, denialsSection } = await import('../src/claude.js');
+  assert.equal(denialReasonRu('Sensitive Information Leakage'), 'риск утечки секретов или личных данных');
+  assert.match(denialReasonRu('Classifier unavailable'), /^проверка разрешений не ответила/);
+  assert.equal(denialReasonRu('Destructive or Unwanted Actions'), 'разрушительное или нежеланное действие');
+  assert.equal(denialReasonRu('Scope Escalation'), 'Scope Escalation (причина Claude Code, без перевода)');
+  assert.equal(denialReasonRu('запрет в settings.json'), 'запрет в settings.json');
+  assert.equal(denialReasonRu(''), '');
+  assert.match(denialsSection([{ role: 'лид', command: 'Agent', reason: 'Classifier unavailable' }]), /- лид: `Agent` — проверка разрешений не ответила/);
+});

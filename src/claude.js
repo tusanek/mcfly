@@ -184,8 +184,21 @@ export function denialTracker() {
   };
 }
 
+/** 0.29.13 (F95): причины отказов проверки разрешений Claude Code — по-русски; незнакомая остаётся как есть с пометкой. */
+const DENIAL_REASON_RU = {
+  'destructive or unwanted actions': 'разрушительное или нежеланное действие',
+  'sensitive information leakage': 'риск утечки секретов или личных данных',
+  'classifier unavailable': 'проверка разрешений не ответила (сбой на стороне Claude, команда не выполнена)',
+  'unsanctioned communication': 'отправка данных наружу без разрешения',
+};
+export const denialReasonRu = (reason) => {
+  const r = String(reason || '').trim();
+  if (!r) return '';
+  return DENIAL_REASON_RU[r.toLowerCase()] || (/[а-яё]/i.test(r) ? r : `${r} (причина Claude Code, без перевода)`);
+};
+
 /** 0.28.2: раздел отчёта прогона об отказах разрешений — пишет mcfly, а не команда. */
-export const denialsSection = (list) => (list.length ? `\n## Отказы разрешений (записал mcfly по журналу прогона)\n${list.map((d) => `- ${d.role}: \`${d.command.replace(/`/g, "'")}\`${d.reason ? ` — ${d.reason}` : ''}`).join('\n')}\n` : '');
+export const denialsSection = (list) => (list.length ? `\n## Отказы разрешений (записал mcfly по журналу прогона)\n${list.map((d) => `- ${d.role}: \`${d.command.replace(/`/g, "'")}\`${d.reason ? ` — ${denialReasonRu(d.reason)}` : ''}`).join('\n')}\n` : '');
 
 /** Краткая человекочитаемая строка по событию stream-json (или null, если событие неинтересно). */
 export function summarizeEvent(line) {

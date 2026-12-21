@@ -381,7 +381,7 @@ test('0.28.2: отказ разрешения субагенту — роль, �
   assert.equal(rec.permission_denials, 1);
   assert.match(rec.note, /отказов разрешений: 1 \(mcfly:developer: git merge --no-edit main\)/);
   const summary = fs.readFileSync(path.join(p.runs, r.id, 'summary.md'), 'utf8');
-  assert.match(summary, /## Отказы разрешений \(записал mcfly по журналу прогона\)\n- mcfly:developer: `git merge --no-edit main` — Destructive or Unwanted Actions\n/);
+  assert.match(summary, /## Отказы разрешений \(записал mcfly по журналу прогона\)\n- mcfly:developer: `git merge --no-edit main` — разрушительное или нежеланное действие\n/);
 });
 
 test('0.5.1: последний слот — по времени, а не по порядку в конфигурации; quota в последнем слоте — авто-ночная', async () => {
