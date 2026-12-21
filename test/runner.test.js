@@ -485,3 +485,13 @@ test('0.29.11 (F93): итог прогона, вставшего по време
   assert.match(batt, /Подключите зарядку/);
   assert.match(finishText(cfg, { ...base, slept: 3, note: sleepNote(3, null) }), /: Mac засыпал во время прогона/);
 });
+
+test('0.29.12 (F94): заглушка Purpose после архивации названа в проверке планов', () => {
+  const out = JSON.stringify({ items: [
+    { id: 'app-backup', type: 'spec', valid: false, issues: [{ level: 'WARNING', path: 'overview', message: 'Purpose section is still a placeholder rather than a Purpose anyone wrote' }] },
+    { id: 'app-core', type: 'spec', valid: false, issues: [{ level: 'ERROR', message: 'Requirement must have at least one scenario' }] },
+  ] });
+  const v = validateVerdict(out, 1);
+  assert.deepEqual(v.failed, ['спецификация app-backup (заглушка Purpose после архивации — заполнить)', 'спецификация app-core']);
+  assert.match(validateNote({ available: true, ...v }), /заглушка Purpose после архивации/);
+});

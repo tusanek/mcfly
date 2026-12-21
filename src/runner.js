@@ -189,13 +189,16 @@ export function writeFallbackSummary({ projectDir, runDir, id, started, resultTe
 }
 
 /** Итог проверки планов (0.14.1): отложенные владельцем изменения ошибкой не считаются; failed — имена того, что не прошло. Вывод не разобрать — решает код выхода. */
+const PURPOSE_STUB_RE = /Purpose section is still a placeholder|TBD - created by archiving/i;
 export function validateVerdict(stdout, status, paused = []) {
   let items;
   try { items = JSON.parse(stdout).items; } catch { /* не JSON — ниже по коду выхода */ }
   if (!Array.isArray(items)) return { ok: status === 0, failed: [], skipped: [] };
   const bad = items.filter((i) => i && i.valid === false);
   const isSkipped = (i) => i.type !== 'spec' && paused.includes(i.id);
-  const failed = bad.filter((i) => !isSkipped(i)).map((i) => (i.type === 'spec' ? `спецификация ${i.id}` : String(i.id)));
+  // 0.29.12 (F94): заглушку Purpose оставляет openspec archive в новой области — назвать её, чтобы её не сочли чужой поломкой
+  const stub = (i) => (i.issues || []).some((x) => PURPOSE_STUB_RE.test(x?.message || ''));
+  const failed = bad.filter((i) => !isSkipped(i)).map((i) => (i.type === 'spec' ? `спецификация ${i.id}${stub(i) ? ' (заглушка Purpose после архивации — заполнить)' : ''}` : String(i.id)));
   return { ok: failed.length === 0, failed, skipped: bad.filter(isSkipped).map((i) => String(i.id)) };
 }
 
