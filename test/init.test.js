@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
@@ -95,4 +96,19 @@ test('шаблон запрещает git worktree remove --force и -f в лю�
     assert.ok(hit(cmd), cmd);
   for (const cmd of ['git -C /p worktree remove .claude/worktrees/agent-a1', 'git worktree remove /tmp/mcfly-tester-fix', 'git worktree add /tmp/x change/a'])
     assert.ok(!hit(cmd), cmd);
+});
+
+test('0.29.19 (F101): init печатает команду коммита для своих файлов; всё сохранено или не git — молчит', () => {
+  const dir = tmpDir(); const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  const plain = []; init({ projectDir: dir, name: 'demo', skipOpenspec: true, log: (s) => plain.push(s) });
+  assert.ok(!plain.some((l) => /Сохраните изменения init/.test(l)), 'не git');
+  git('init', '-q', '-b', 'main'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  fs.writeFileSync(path.join(dir, 'моё.txt'), 'x\n');
+  const run = () => { const l = []; init({ projectDir: dir, skipOpenspec: true, log: (s) => l.push(s) }); return l.find((s) => /Сохраните изменения init/.test(s)); };
+  const hint = run();
+  assert.match(hint, /\.claude\/settings\.json/); assert.match(hint, /CLAUDE\.md/); assert.doesNotMatch(hint, /моё\.txt/, 'чужие файлы не предлагаем');
+  execFileSync('sh', ['-c', hint.split('\n')[1].trim()], { cwd: dir });
+  assert.equal(run(), undefined, 'всё сохранено');
+  fs.appendFileSync(path.join(dir, 'CLAUDE.md'), '\nправка\n');
+  assert.match(run(), /add CLAUDE\.md && git/, 'и при повторном init, если файл ещё не сохранён');
 });
