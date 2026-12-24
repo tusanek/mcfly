@@ -304,7 +304,7 @@ test('0.6.3: «статус» присылает кнопки одобрения
   assert.match(sent[0].text, /📍 <b>Статус/);
   assert.match(sent[1].text, /Ждут вашего решения/);
   const data = sent[1].reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-  assert.deepEqual(data.sort(), ['ap:demo-a', 'ap:demo-b', 'qd:Q1', 'qu:1', 'rj:demo-a', 'rj:demo-b']);
+  assert.deepEqual(data.sort(), ['ap:demo-a', 'ap:demo-b', 'cd:o:-', 'qd:Q1', 'qu:1', 'rj:demo-a', 'rj:demo-b']);
 
   setApproval(listChanges(p.openspecChanges).find((c) => c.name === 'demo-a'), 'approved', 'test');
   setApproval(listChanges(p.openspecChanges).find((c) => c.name === 'demo-b'), 'rejected', 'test');
@@ -350,50 +350,23 @@ test('0.6.1: «статус» — ссылки проекта из links под 
   assert.throws(() => parseConfig('project: x\nlinks:\n  Сайт: \'http://a"b\'\n'), /links\.Сайт: адрес/, 'кавычка в адресе сломала бы href');
 });
 
-import { ideasView, ideasKeyboard, mainKeyboard } from '../src/overview.js';
+import { renderCard, cardFeed } from '../src/cards.js';
+import { mainKeyboard } from '../src/overview.js';
 import { loadIdeas, saveIdeas, addIdea, transitionIdea } from '../src/ideas.js';
 import { parseConfig } from '../src/config.js';
 const seed = (p, list) => { const d = loadIdeas(p); for (const o of list) addIdea(d, { benefit: `польза ${o.title}`, source: 'team', size: 'S', ...o }); saveIdeas(p, d); return d; };
 
-test('0.7.0: «Предложения» — ваши первыми, взятые сверху, кнопки Берём/Не сейчас и Ещё', () => {
-  const p = paths(bareProject());
-  const d = seed(p, [
-    { title: 'Автозапуск релизов', source: 'owner-backlog', ref: 'SHARED-UNDERSTANDING §4.1 п. 7', size: 'M' },
-    { title: 'Копия в GitLab', source: 'owner-note', needsOwner: 'адрес репозитория' },
-    ...Array.from({ length: 7 }, (_, i) => ({ title: `Идея команды ${i + 1}` })),
-  ]);
-  transitionIdea(d, 'I9', 'taken', { actor: 'bot' }); saveIdeas(p, d);
-  const html = ideasView(p, cfg).join('\n');
-  assert.match(html, /⏳ I9 — ждёт прогона/);
-  assert.match(html, /💡 I1 · ваш · средняя работа\n<b>Автозапуск релизов<\/b>\nЧто даст: польза Автозапуск релизов\nОткуда: SHARED-UNDERSTANDING §4\.1 п\. 7/);
-  assert.match(html, /💡 I2 · ваш · небольшая работа\n/); assert.match(html, /💡 I3 · команда · небольшая работа\n/);
-  assert.doesNotMatch(html, / · [SML]\n/); // 0.9.0: размер словами, не буквой
-  assert.match(html, /🙋 От вас понадобится: адрес репозитория/);
-  assert.ok(html.indexOf('I1 · ваш') < html.indexOf('I2 · ваш') && html.indexOf('I2 · ваш') < html.indexOf('I3 · команда'));
-  const rows = ideasKeyboard(p, cfg);
-  assert.deepEqual(rows[0], [{ text: '✅ Берём I1', callback_data: 'ib:I1' }, { text: '⏸ Не сейчас', callback_data: 'ix:I1' }]);
-  assert.equal(rows.length, 8);
-  assert.deepEqual(rows.at(-1), [{ text: 'Ещё ▸', callback_data: 'il:2' }]);
-  const page2 = ideasKeyboard(p, cfg, { page: 2 });
-  assert.deepEqual(page2.map((r) => r[0].callback_data), ['ib:I8']);
-  assert.match(ideasView(p, cfg, { page: 2 }).join('\n'), /💡 I8 · команда · небольшая работа\n/);
-  const sized = paths(bareProject());
-  seed(sized, [{ title: 'Большая', size: 'L' }]);
-  assert.match(ideasView(sized, cfg).join('\n'), /💡 I1 · команда · большая работа\n<b>Большая<\/b>/);
-});
-
-test('0.7.0: «Предложения» — пусто, выключено, испорченный файл, отложенные', () => {
-  const p = paths(bareProject());
-  assert.match(ideasView(p, cfg).join('\n'), /Предложений пока нет: команда добавит их в следующем прогоне, или напишите «идея: …»/);
+test('«Предложения» — пусто, выключено, испорченный файл, отложенные; текст без карточки целиком', () => {
+  const p = paths(bareProject()); const show = (c = cfg) => renderCard(p, c, { key: cardFeed(p, c)[0]?.key ?? null }).plain;
+  assert.match(show(), /Предложений пока нет: команда добавит их в следующем прогоне, или напишите «идея: …»/);
   const off = { ...cfg, ideas: { ...cfg.ideas, enabled: false } };
-  assert.match(ideasView(p, off).join('\n'), /Список предложений выключен в настройках проекта$/);
-  assert.doesNotMatch(ideasView(p, off).join('\n'), /ideas\.enabled|false|config/); // 0.9.0: без имени настройки
-  assert.deepEqual(ideasKeyboard(p, off), []);
+  assert.match(show(off), /Список предложений выключен в настройках проекта$/); assert.doesNotMatch(show(off), /ideas\.enabled|false|config/);
   const d = seed(p, [{ title: 'Одна' }]); transitionIdea(d, 'I1', 'discuss', { actor: 'bot' }); saveIdeas(p, d);
-  assert.match(ideasView(p, cfg).join('\n'), /🗣 Обсудить в сессии: 1/);
+  assert.match(show(), /🗣 Обсудить в сессии: 1/);
+  seed(p, [{ title: 'Длинная', benefit: `Начало пользы. ${'польза '.repeat(300)}Конец пользы.`, how: 'поле в базе', source: 'owner-note', size: 'L' }]);
+  assert.match(show(), /1 из 1 · I2 · большая работа · ваш/); assert.match(show(), /Начало пользы\.[^\n]*Конец пользы\./); assert.doesNotMatch(show(), /поле в базе|…/);
   fs.writeFileSync(p.ideas, 'ideas: [oops\n');
-  assert.match(ideasView(p, cfg).join('\n'), /⚠️ mcfly\/ideas\.yaml/);
-  assert.deepEqual(ideasKeyboard(p, cfg), []);
+  assert.match(show(), /⚠️ mcfly\/ideas\.yaml/);
 });
 
 test('0.7.0: клавиатура — третий ряд «Предложения» и «Действия»; кнопка не превращается в идею', () => {
@@ -419,34 +392,6 @@ test('0.7.0: «Статус» — план по пункту само не од�
   const d = loadIdeas(p2); transitionIdea(d, 'I2', 'taken', { actor: 'bot' }); saveIdeas(p2, d);
   assert.match(statusView(p2, cfg).join('\n'), /Следующий прогон:<\/b>.* — план по I2/);
 });
-test('0.7.0: «Предложения» — спланированный пункт показывает состояние плана', () => {
-  const dir = bareProject(); const p = paths(dir);
-  const d = seed(p, [{ title: 'A' }, { title: 'B' }]);
-  for (const [id, ch] of [['I1', 'ch-a'], ['I2', 'ch-b']]) { transitionIdea(d, id, 'taken', { actor: 'bot' }); transitionIdea(d, id, 'planned', { actor: 'team', change: ch }); }
-  saveIdeas(p, d);
-  addChange(dir, 'ch-a', { meta: { mcfly: { approval: 'pending', idea: 'I1' } } });
-  addChange(dir, 'ch-b', { meta: { mcfly: { approval: 'approved', idea: 'I2' } } });
-  const html = ideasView(p, cfg).join('\n');
-  assert.match(html, /📝 I1 — план готов, ждёт вашего решения в «Статусе»: A\n/);
-  assert.match(html, /🔧 I2 — план одобрен, команда делает: B$/);
-  for (const re of [/ch-a/, /ch-b/, /→/, /изменение/]) assert.doesNotMatch(html, re); // 0.9.0: без служебных имён изменений
-});
-
-test('0.7.1/0.9.0: «Предложения» — «Что даст» целиком, строки «Как» нет, длинный список режется на сообщения до 4000', () => {
-  const p = paths(bareProject());
-  const benefit = `Начало пользы. ${'польза '.repeat(80)}Конец пользы.`;
-  const how = `Начало как. ${'шаг '.repeat(60)}Конец как.`;
-  seed(p, Array.from({ length: 7 }, (_, i) => ({ title: `Длинная ${i + 1}`, benefit, how })));
-  const parts = ideasView(p, cfg);
-  const html = parts.join('\n');
-  assert.match(html, /Что даст: Начало пользы\.[^\n]*Конец пользы\./);
-  for (const re of [/Как:/, /Начало как/, /Конец как/, /шаг шаг/]) assert.doesNotMatch(html, re); // 0.9.0: «Как» — техника, остаётся в файле списка
-  assert.equal((html.match(/Что даст: /g) || []).length, 7, 'все пункты страницы показаны');
-  assert.doesNotMatch(html, /…\n/);
-  assert.ok(parts.length > 1, 'длинный список — несколько сообщений');
-  for (const part of parts) assert.ok(part.length <= 4000, `кусок ${part.length}`);
-});
-
 test('0.7.2: «помощь» — какие действия с подтверждением, какие сразу', () => {
   const c = parseConfig('project: x\nactions:\n  deploy:\n    title: "🚀 Выкатить"\n    run: "true"\n  backup:\n    title: "📦 Копия данных"\n    run: "true"\n    confirm: false\n');
   const html = helpView(paths(bareProject()), c).join('\n');

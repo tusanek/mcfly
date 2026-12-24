@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import YAML from 'yaml';
-import { readText, writeText, exists, readJson, fmtDay, fmtShort, truncate, withFileLock } from './util.js';
+import { readText, writeText, exists, readJson, fmtDay, truncate, withFileLock } from './util.js';
 import { maskSecrets } from './claude.js';
 import { MCFLY_ROOT } from './prompt.js';
 import { escHtml } from './summary.js';
@@ -149,24 +149,17 @@ export function decideFinding(data, cfg, id, to, { now = new Date() } = {}) {
   return { item, error: null };
 }
 
-const SOURCE_RU = { run: 'заметила команда в прогоне', session: 'заметила сессия Claude Code', owner: 'ваше сообщение' };
-/** 📮 Находки: что ждёт решения владельца. Возвращает { text (HTML), keyboard }. */
-export function findingsView(p, cfg) {
-  const head = `📮 <b>Находки для доработки mcfly · ${escHtml(cfg.project)}</b>`;
-  if (cfg.findings?.enabled === false) return { text: `${head}\n\nСбор находок выключен в настройках проекта`, keyboard: [] };
-  const data = loadFindings(p);
-  if (data.error) return { text: `${head}\n\n⚠️ ${escHtml(data.error)} — список не прочитан, исправьте файл`, keyboard: [] };
-  const list = newFindings(data);
-  if (!list.length) return { text: `${head}\n\nНовых находок нет. Заметили проблему самого mcfly — напишите «mcfly: что не так», передам сразу.`, keyboard: [] };
-  const box = inboxPath(cfg); const boxShown = box.startsWith(`${os.homedir()}/`) ? `~${box.slice(os.homedir().length)}` : box;
-  const L = [head, `<i>Это проблемы самого mcfly, а не вашего проекта. «Передать» — запишу в общий ящик доработки mcfly (${escHtml(boxShown)}); «Не надо» — уберу.</i>`];
-  const shown = list.slice(0, 8);
-  for (const x of shown) {
-    L.push('', `<b>${escHtml(x.id)}</b> · ${SOURCE_RU[x.source] || ''}${x.created_at ? ` ${fmtShort(new Date(x.created_at))}` : ''}`, escHtml(truncate(x.text, 700)));
-    if (x.evidence) L.push(`<i>Что видели: ${escHtml(truncate(x.evidence, 300))}</i>`);
-  }
-  if (list.length > shown.length) L.push('', `… ещё ${list.length - shown.length} — покажу после решения по этим`);
-  const keyboard = shown.map((x) => [{ text: `📮 Передать ${x.id}`, callback_data: `fb:${x.id}` }, { text: '🚫 Не надо', callback_data: `fx:${x.id}` }]);
-  if (shown.length > 1) keyboard.push([{ text: `📮 Передать все (${list.length})`, callback_data: 'fb:все' }]);
-  return { text: L.join('\n'), keyboard };
+/** Экран «Находки», когда решать нечего: выключено, файл испорчен или новых нет. Сами находки показывают карточки (cards.js, 0.30.0). */
+export function findingsEmpty(p, cfg) {
+  const head = `📮 <b>Находки для доработки mcfly · ${escHtml(cfg.project)}</b>\n\n`;
+  if (cfg.findings?.enabled === false) return `${head}Сбор находок выключен в настройках проекта`;
+  const { error } = loadFindings(p);
+  if (error) return `${head}⚠️ ${escHtml(error)} — список не прочитан, исправьте файл`;
+  return `${head}Новых находок нет. Заметили проблему самого mcfly — напишите «mcfly: что не так», передам сразу.`;
+}
+/** Замечание владельца к находке (0.30.0) — уйдёт в ящик вместе с ней. */
+export function remarkFinding(data, id, text) {
+  const item = findFinding(data, id); if (!item) return null;
+  item.evidence = [item.evidence, `Замечание владельца: ${clean(text, EVIDENCE_MAX)}`].filter(Boolean).join(' ');
+  return item;
 }

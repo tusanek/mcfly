@@ -4,6 +4,7 @@
     "allow": [
       "Bash(mcfly finding add *)",
       "Bash(mcfly ideas add *)",
+      "Bash(mcfly ideas card *)",
       "Bash(mcfly metric add *)",
       "Bash(mcfly question add *)",
       "Bash(mcfly samples shoot *)",

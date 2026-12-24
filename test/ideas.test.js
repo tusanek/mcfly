@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from '../src/state.js';
-import { loadIdeas, saveIdeas, addIdea, transitionIdea, visibleIdeas, syncDoneIdeas, titleSimilar } from '../src/ideas.js';
+import { loadIdeas, saveIdeas, addIdea, transitionIdea, syncDoneIdeas, titleSimilar } from '../src/ideas.js';
 import { bareProject } from './helpers.js';
 
 const idea = (over = {}) => ({ title: 'Автозапуск релизов', benefit: 'Документация не отстаёт', source: 'team', size: 'M', ...over });
@@ -49,10 +49,10 @@ test('F45: пересказ взятого или сделанного пунк�
   assert.equal(addIdea(rej, idea({ title: retold })).status, 'proposed');
 });
 
-test('transitionIdea: бот не отказывает окончательно, команда не берёт, повтор — «уже»', () => {
+test('transitionIdea: команда не берёт и не отклоняет, бот отклоняет только пункт «в списке» (0.30.0), повтор — «уже»', () => {
   const data = { ideas: [] };
   addIdea(data, idea());
-  assert.ok(transitionIdea(data, 'I1', 'rejected', { actor: 'bot' }).error);
+  assert.ok(transitionIdea(data, 'I1', 'rejected', { actor: 'team' }).error);
   assert.equal(data.ideas[0].status, 'proposed');
   assert.ok(transitionIdea(data, 'I1', 'taken', { actor: 'team' }).error);
   assert.equal(transitionIdea(data, 'i1', 'taken', { actor: 'bot' }).error, null);
@@ -62,28 +62,6 @@ test('transitionIdea: бот не отказывает окончательно,
   assert.equal(r.error, null); assert.equal(r.idea.change, 'auto-release');
   assert.equal(transitionIdea(data, 'I1', 'discuss', { actor: 'bot', note: 'дорого' }).idea.discuss_note, 'дорого');
   assert.equal(transitionIdea(data, 'I9', 'taken', { actor: 'bot' }).idea, null);
-});
-
-test('visibleIdeas: ваши первыми, needs_owner в конце группы, остаток в more', () => {
-  const data = { ideas: [] };
-  const add = (o) => addIdea(data, idea(o));
-  add({ title: 't1', size: 'L' });                              // I1 team L
-  add({ title: 't2', size: 'S' });                              // I2 team S
-  add({ title: 'o1', source: 'owner-backlog', size: 'L' });     // I3 owner L
-  add({ title: 'o2', source: 'owner-note', size: 'S', needsOwner: 'ключ' }); // I4 owner S needs
-  add({ title: 'o3', source: 'owner-backlog', size: 'M' });     // I5 owner M
-  add({ title: 'r1', source: 'research', ref: 'https://x.y', size: 'S' });   // I6 team S
-  add({ title: 't3', size: 'M', needsOwner: 'доступ' });        // I7 team M needs
-  add({ title: 't4', size: 'S' });                              // I8 team S
-  add({ title: 't5', size: 'M' });                              // I9 team M
-  add({ title: 't6', size: 'S' });                              // I10 team S
-  transitionIdea(data, 'I10', 'discuss', { actor: 'bot' });
-  transitionIdea(data, 'I9', 'taken', { actor: 'bot' });
-  const v = visibleIdeas(data, 7);
-  assert.deepEqual(v.active.map((x) => x.id), ['I9']);
-  assert.deepEqual(v.proposed.map((x) => x.id), ['I5', 'I3', 'I4', 'I2', 'I6', 'I8', 'I1']);
-  assert.equal(v.more, 1);
-  assert.equal(v.discuss, 1);
 });
 
 test('loadIdeas: испорченный YAML не бросает, saveIdeas его не затирает', () => {

@@ -138,6 +138,7 @@ test('summaryKeyboard: кнопки одобрения и ответа по ум
   addChange(dir, 'fix-x'); requestApproval(listChanges(p.openspecChanges)[0]);
   assert.deepEqual(summaryKeyboard(p, cfg), [
     [{ text: '✅ Q1: по умолчанию', callback_data: 'qd:Q1' }],
+    [{ text: '🗂 Прочитать и решить по одному (1)', callback_data: 'cd:o:-' }],
     [{ text: '✅ Одобрить план', callback_data: 'ap:fix-x' }, { text: '❌ Отклонить', callback_data: 'rj:fix-x' }],
   ]);
 });
@@ -159,7 +160,7 @@ test('sendSummary через Telegram: HTML и кнопки, обновляет 
   const r = await sendSummary(p, { ...cfg, telegram: { chat_id: '1', token_env: 'TOK' } }, { telegram: tg, now: NOW, log: () => {} });
   assert.equal(r.sent, true); assert.equal(sent.length, 1);
   assert.equal(sent[0].opts.html, true);
-  assert.equal(sent[0].opts.keyboard[0][0].callback_data, 'ap:fix-x');
+  assert.equal(sent[0].opts.keyboard[1][0].callback_data, 'ap:fix-x');
   assert.ok(loadState(p).last_summary_at);
 });
 
@@ -384,7 +385,7 @@ test('0.7.0: nextRunText — план по взятым пунктам и под
 test('0.7.0: summaryKeyboard — «Не сейчас» для плана по пункту, кнопка «Предложения» без работы', () => {
   const dir = bareProject(); const p = paths(dir);
   addChange(dir, 'by-idea', { meta: { schema: 'spec-driven', mcfly: { approval: 'pending', category: 'spec', requested_at: new Date().toISOString(), idea: 'I1' } } });
-  assert.deepEqual(summaryKeyboard(p, cfg), [[{ text: '✅ Одобрить I1', callback_data: 'ap:by-idea' }, { text: '⏸ Не сейчас', callback_data: 'rj:by-idea' }]]);
+  assert.deepEqual(summaryKeyboard(p, cfg), [[{ text: '🗂 Прочитать и решить по одному (1)', callback_data: 'cd:o:-' }], [{ text: '✅ Одобрить I1', callback_data: 'ap:by-idea' }, { text: '⏸ Не сейчас', callback_data: 'rj:by-idea' }]]);
   const p2 = paths(bareProject()); const d = li(p2); ai(d, { title: 'X', benefit: 'y', source: 'team', size: 'S' }); si(p2, d);
   assert.deepEqual(summaryKeyboard(p2, cfg), [[{ text: '💡 Предложения', callback_data: 'il:1' }]]);
 });
@@ -450,7 +451,7 @@ test('0.7.5: одобрение плана по пункту — номер и �
   assert.match(html, /1\. Одобрить <b>I1 «Убрать «Прочее»»<\/b>: Зачем: тест\.\n/);
   assert.match(html, /⏳ I1 «Убрать «Прочее»» — ждёт одобрения/);
   assert.doesNotMatch(html, /review-page-no-other/, 'служебное имя — только в callback_data кнопки');
-  assert.deepEqual(summaryKeyboard(p, cfg)[0][0], { text: '✅ Одобрить I1', callback_data: 'ap:review-page-no-other' });
+  assert.deepEqual(summaryKeyboard(p, cfg)[1][0], { text: '✅ Одобрить I1', callback_data: 'ap:review-page-no-other' });
 });
 
 // 0.7.6: сводка 28.10 10:30 — 10 пунктов «Нужно от вас», верны 2: пункты ночной передачи при отчёте новее, сделанное после отчёта.
@@ -518,7 +519,7 @@ test('0.7.6: план по пункту ждёт одобрения — пунк
   const need = needBlock(composeSummary(p, cfgActs, { now: DAY, since: DAY_SINCE }));
   assert.match(need, /1\. Одобрить <b>I58 «пункт I58»<\/b>: Зачем: тест\.\n/);
   assert.doesNotMatch(need, /Нажать кнопку одобрения|docs-site-restart/);
-  assert.equal(summaryKeyboard(p, cfgActs)[0][0].text, '✅ Одобрить I58');
+  assert.equal(summaryKeyboard(p, cfgActs)[1][0].text, '✅ Одобрить I58');
 });
 test('0.7.6: отложенное до даты изменение — «⏸ … отложено до», не в следующем прогоне', () => {
   const dir = bareProject(); const p = paths(dir);
@@ -676,7 +677,7 @@ test('0.9.0: в сводке нет техники', () => {
   assert.match(html, /🔧 «Страница проверки делится на две части» — сделано 1 из 2 шагов\n⏳ «Повторять запросы к трекеру при сбое связи» — ждёт одобрения/);
   assert.match(html, /2\. Посмотреть новую страницу/);
   // служебного имени нет и на кнопке: подпись та же, что в тексте
-  assert.deepEqual(summaryKeyboard(p, cfg), [[{ text: '✅ Одобрить план', callback_data: 'ap:tracker-retry' }, { text: '❌ Отклонить', callback_data: 'rj:tracker-retry' }], [{ text: '📋 Очередь (2)', callback_data: 'qu:1' }]]);
+  assert.deepEqual(summaryKeyboard(p, cfg), [[{ text: '🗂 Прочитать и решить по одному (1)', callback_data: 'cd:o:-' }], [{ text: '✅ Одобрить план', callback_data: 'ap:tracker-retry' }, { text: '❌ Отклонить', callback_data: 'rj:tracker-retry' }], [{ text: '📋 Очередь (2)', callback_data: 'qu:1' }]]);
   // техника не теряется: она в хвосте для терминала
   const t = tail(p);
   assert.match(t, /^— Технические подробности \(только в терминале\) —\n/);

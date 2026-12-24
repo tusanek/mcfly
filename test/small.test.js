@@ -119,7 +119,7 @@ test('возвращённый план: свои кнопки и строка �
   const data = takeIdeas(p, ['S', 'S']); transitionIdea(data, 'I1', 'planned', { actor: 'team', change: 'not-needed' }); saveIdeas(p, data);
   addChange(dir, 'not-needed', { proposal: QUIET, meta: { schema: 'spec-driven', mcfly: { approval: 'pending', category: 'spec', idea: 'I1', requested_at: new Date().toISOString() } } });
   approveFast(byName(p)['not-needed']); holdApproval(byName(p)['not-needed'], 'работа не нужна: уже совпадает');
-  assert.deepEqual(summaryKeyboard(p, cfg)[0], [{ text: '✅ Всё равно делать I1', callback_data: 'ap:not-needed' }, { text: '🗑 Закрыть без работы', callback_data: 'cl:not-needed' }]);
+  assert.deepEqual(summaryKeyboard(p, cfg)[1], [{ text: '✅ Всё равно делать I1', callback_data: 'ap:not-needed' }, { text: '🗑 Закрыть без работы', callback_data: 'cl:not-needed' }]);
   const fin = finishMessage(cfg, { id: 'r1', status: 'ok', mode: 'day', started_at: new Date().toISOString(), ended_at: new Date().toISOString() }, p).text;
   assert.match(fin, /↩ Команда вернула вам план I1 «Пункт 1»: работа не нужна: уже совпадает/); assert.doesNotMatch(fin, /📋 Одобрить/);
   assert.match(composeSummary(p, cfg, { now: new Date() }), /Команда вернула вам план <b>I1 «Пункт 1»<\/b>: работа не нужна: уже совпадает/);

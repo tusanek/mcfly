@@ -4,8 +4,9 @@ export function chunk(text, max = 4000) {
   const out = []; let rest = text;
   while (rest.length > max) {
     let cut = rest.lastIndexOf('\n', max);
+    if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max); // 0.30.0: абзац длиннее предела — по границе слова
     if (cut < max * 0.5) cut = max;
-    out.push(rest.slice(0, cut)); rest = rest.slice(cut).replace(/^\n/, '');
+    out.push(rest.slice(0, cut)); rest = rest.slice(cut).replace(/^[\n ]/, '');
   }
   if (rest) out.push(rest);
   return out;
@@ -123,6 +124,29 @@ export function createTelegram({ token, fetchImpl = globalThis.fetch, timeoutMs 
       if (replyTo) body.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true };
       return call('sendRichMessage', body);
     },
+    /**
+     * Карточка (0.30.0): расширенное сообщение с картинками внутри (в html — tg://photo?id=pN по порядку files) и кнопками под ним;
+     * messageId — показать на месте этого сообщения, иначе новое. Возвращает сообщение Telegram.
+     */
+    async sendCard(chatId, html, { files = [], keyboard = null, messageId = null, uploadTimeoutMs = 120_000 } = {}) {
+      const method = messageId ? 'editMessageText' : 'sendRichMessage';
+      const rich = { html, ...(files.length ? { media: files.map((_, i) => ({ id: `p${i}`, media: { type: 'photo', media: `attach://p${i}` } })) } : {}) };
+      const body = { chat_id: chatId, ...(messageId ? { message_id: messageId } : {}), rich_message: rich, ...(keyboard?.length ? { reply_markup: { inline_keyboard: keyboard } } : {}) };
+      if (!files.length) return call(method, body);
+      const form = new FormData();
+      for (const [k, v] of Object.entries(body)) form.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+      files.forEach((f, i) => form.set(`p${i}`, new Blob([fs.readFileSync(f)], { type: /\.png$/i.test(f) ? 'image/png' : 'image/jpeg' }), path.basename(f)));
+      let res;
+      try { res = await fetchImpl(`${base}/${method}`, { method: 'POST', body: form, signal: AbortSignal.timeout(uploadTimeoutMs) }); } catch (e) { throw netError(method, e, uploadTimeoutMs); }
+      let data;
+      try { data = await res.json(); } catch { throw badResponse(method, res, null); }
+      if (!data?.ok) throw badResponse(method, res, data);
+      return data.result;
+    },
+    /** Новый текст на месте сообщения messageId (0.30.0). */
+    editText(chatId, messageId, text, { html = false, keyboard = null } = {}) {
+      return call('editMessageText', { chat_id: chatId, message_id: messageId, text, link_preview_options: { is_disabled: true }, ...(html ? { parse_mode: 'HTML' } : {}), ...(keyboard?.length ? { reply_markup: { inline_keyboard: keyboard } } : {}) });
+    },
     getUpdates(offset = 0, timeoutSec = 0) { return call('getUpdates', { offset, timeout: timeoutSec, allowed_updates: ['message', 'callback_query'] }); },
     answerCallbackQuery(id, text = '') { return call('answerCallbackQuery', { callback_query_id: id, text }); },
     /** Меню команд «/» в чате с ботом: [{ command, description }]. */
@@ -137,6 +161,7 @@ export function createTelegram({ token, fetchImpl = globalThis.fetch, timeoutMs 
  * находки для mcfly (0.11.0): fb:Fн или fb:все («передать Fн»), fx:Fн («не надо Fн»), fl:1 («находки»);
  * очередь (0.16.0): up:Iн или up:имя («вперёд …» — «⬆ Вперёд»), qu:1 («очередь»), rn:N («запусти N» — сколько изменений взять);
  * без одобрения (0.17.0): cl:имя или cl:Iн («закрыть …» — «🗑 Закрыть без работы»), rv:имя («вернуть …» — «↩ Вернуть»);
+ * карточки (0.30.0): cd:действие:ключ — не текст, разбирает cardPress, применяет cards.js;
  * образцы (0.10.0): sh:имя («образец имя» — «👀 Как будет выглядеть»), sm:… — ненастоящая кнопка под образцом, ничего не делает.
  */
 export function callbackText(data) {
@@ -165,6 +190,8 @@ export function callbackText(data) {
   if (m[1] === 'rj') return `reject ${m[2]} отклонено кнопкой в Telegram`;
   return `${m[2]}: по умолчанию`;
 }
+/** Кнопка карточки (0.30.0): { act, key } или null. */
+export function cardPress(data) { const m = /^cd:([a-z]):(\S+)$/.exec(String(data || '')); return m ? { act: m[1], key: m[2] } : null; }
 /** Текстовые сообщения и нажатия кнопок из нужного чата (chatId=null — из любого) и следующий offset. */
 export function extractMessages(updates, chatId) {
   const messages = []; let nextOffset = null;
@@ -172,16 +199,16 @@ export function extractMessages(updates, chatId) {
     nextOffset = u.update_id + 1;
     const cq = u.callback_query;
     if (cq) {
-      const text = callbackText(cq.data);
-      if (!text || !cq.message || (chatId && String(cq.message.chat?.id) !== String(chatId))) continue;
-      messages.push({ id: cq.message.message_id, chatId: cq.message.chat.id, text, date: new Date(cq.message.date * 1000), from: cq.from?.username || cq.from?.first_name || '', fromId: cq.from?.id ?? null, callbackId: cq.id });
+      const card = cardPress(cq.data); const text = card ? '' : callbackText(cq.data);
+      if ((!text && !card) || !cq.message || (chatId && String(cq.message.chat?.id) !== String(chatId))) continue;
+      messages.push({ id: cq.message.message_id, chatId: cq.message.chat.id, text, date: new Date(cq.message.date * 1000), from: cq.from?.username || cq.from?.first_name || '', fromId: cq.from?.id ?? null, callbackId: cq.id, ...(card ? { card } : {}) });
       continue;
     }
     const m = u.message;
     if (!m || !m.text) continue;
     if (chatId && String(m.chat?.id) !== String(chatId)) continue;
     // replyTo — текст сообщения, на которое человек ответил свайпом: по нему ответ относится к вопросу (answers.js).
-    messages.push({ id: m.message_id, chatId: m.chat.id, text: m.text, date: new Date(m.date * 1000), from: m.from?.username || m.from?.first_name || '', fromId: m.from?.id ?? null, ...(m.reply_to_message?.text ? { replyTo: m.reply_to_message.text } : {}) });
+    messages.push({ id: m.message_id, chatId: m.chat.id, text: m.text, date: new Date(m.date * 1000), from: m.from?.username || m.from?.first_name || '', fromId: m.from?.id ?? null, ...(m.reply_to_message?.text ? { replyTo: m.reply_to_message.text } : {}), ...(m.reply_to_message?.message_id ? { replyId: m.reply_to_message.message_id } : {}) });
   }
   return { messages, nextOffset };
 }

@@ -9,11 +9,12 @@ import { parseConfig } from '../src/config.js';
 import { commitRunState, recordRun, finishIdeas, finishMessage, freshIdeasMessages } from '../src/runner.js';
 import { composeSummary, summaryKeyboard } from '../src/summary.js';
 import { proposalSamples, listChanges } from '../src/approvals.js';
-import { sendSamples, sendView, viewOf, statusView, helpView } from '../src/overview.js';
+import { cardFeed, renderCard } from '../src/cards.js';
+import { sendSamples, viewOf, statusView, helpView } from '../src/overview.js';
 import { tickGoals } from '../src/goals.js';
 import { loadIdeas, saveIdeas, addIdea, transitionIdea } from '../src/ideas.js';
 import { loadQuestions, addQuestion, saveQuestions } from '../src/questions.js';
-import { loadFindings, saveFindings, addFinding, decideFinding, findingsView, pendingFindings, inboxPath, inboxProblem, mcflyVersion } from '../src/findings.js';
+import { loadFindings, saveFindings, addFinding, decideFinding, findingsEmpty, pendingFindings, inboxPath, inboxProblem, mcflyVersion } from '../src/findings.js';
 import { parseMessage, applyMessages } from '../src/answers.js';
 import { callbackText } from '../src/telegram.js';
 import { buildContext } from '../src/context.js';
@@ -133,13 +134,13 @@ test('0.11.0: tickGoals не гадает — два похожих пункта
   assert.deepEqual(tickGoals(paths(bareProject()), [{ title: 'x' }]), [], 'нет goals.md');
 });
 
-test('0.11.0: прогон только пополнил список — «Предложения» с кнопками идут сразу за итогом', () => {
+test('0.11.0: прогон только пополнил список — сразу за итогом — кнопка «разобрать по одному»', () => {
   const dir = bareProject(); const p = paths(dir); const since = new Date('2026-11-15T10:00:00Z');
   assert.deepEqual(freshIdeasMessages(p, cfg, since), []);
   const d = loadIdeas(p); addIdea(d, { title: 'Приём дел голосом', benefit: 'быстрее', source: 'owner-backlog', size: 'M', now: new Date('2026-11-15T10:05:00Z') }); saveIdeas(p, d);
   const m = freshIdeasMessages(p, cfg, since);
-  assert.match(m[0].text, /💡 <b>Предложения · demo<\/b>[\s\S]*Приём дел голосом/);
-  assert.deepEqual(m.at(-1).keyboard[0].map((b) => b.callback_data), ['ib:I1', 'ix:I1']);
+  assert.equal(m.length, 1, 'одна строка, а не список'); assert.match(m[0].text, /Новых предложений: 1, всего ждут решения: 1/);
+  assert.deepEqual(m[0].keyboard[0].map((b) => b.callback_data), ['cd:o:-']);
   assert.deepEqual(freshIdeasMessages(p, cfg, new Date('2026-11-15T11:00:00Z')), [], 'пункты старые — список остаётся по кнопке');
   addChange(dir, 'add-y', { meta: { schema: 'spec-driven', mcfly: { approval: 'pending', category: 'spec', requested_at: new Date().toISOString() } } });
   assert.deepEqual(freshIdeasMessages(p, cfg, since), [], 'есть план на одобрении — не отвлекаем');
@@ -230,11 +231,11 @@ test('0.11.0: бот — «mcfly: текст» сразу в ящик, экра�
   const data = loadFindings(p);
   addFinding(data, { text: 'Первый прогон почти пустой', evidence: 'только перенос бэклога', source: 'run' }); addFinding(data, { text: 'Обращение скачет ты/вы', source: 'session' }); addFinding(data, { text: 'Лишний шаг <b>', source: 'run' });
   saveFindings(p, data);
-  const v = findingsView(p, c);
-  assert.match(v.text, /📮 <b>Находки для доработки mcfly · demo<\/b>[\s\S]*<b>F2<\/b> · заметила команда в прогоне[\s\S]*Первый прогон почти пустой\n<i>Что видели: только перенос бэклога<\/i>[\s\S]*Лишний шаг &lt;b&gt;/);
-  assert.deepEqual(v.keyboard.map((r) => r.map((b) => b.callback_data)), [['fb:F2', 'fx:F2'], ['fb:F3', 'fx:F3'], ['fb:F4', 'fx:F4'], ['fb:все']]);
-  const tg = fakeTg(); await sendView(tg, '42', 'findings', p, c);
-  assert.equal(tg.sent.length, 1); assert.equal(tg.sent[0].keyboard.length, 4);
+  // 0.30.0: карточками по одной
+  assert.deepEqual(cardFeed(p, c).map((x) => x.key), ['F2', 'F3', 'F4']);
+  const v = renderCard(p, c, { key: 'F2' }); assert.match(v.plain, /заметила команда в прогоне[\s\S]*Первый прогон почти пустой[\s\S]*Что видели:<\/b> только перенос бэклога/);
+  assert.deepEqual(v.keyboard[0].map((b) => b.callback_data), ['cd:g:F2', 'cd:z:F2']);
+  assert.match(renderCard(p, c, { key: 'F4' }).rich, /Лишний шаг &lt;b&gt;/);
   // решение ждёт владельца: кнопка под сводкой и итогом прогона, строка в сводке, «Статусе» и контексте команды
   assert.deepEqual(summaryKeyboard(p, c).at(-1), [{ text: '📮 Находки для mcfly (3)', callback_data: 'fl:1' }]);
   assert.match(composeSummary(p, c, {}), /Решить, передавать ли находки для доработки mcfly: 3/);
@@ -245,7 +246,7 @@ test('0.11.0: бот — «mcfly: текст» сразу в ящик, экра�
   assert.deepEqual(applyMessages(p, [{ text: 'не надо F2' }, { text: 'передать все' }, { text: 'передать F2' }, { text: 'передать F9' }], { cfg: c }),
     ['🚫 F2 убрал — передавать не буду', '📮 F3 передал в ящик доработки mcfly', '📮 F4 передал в ящик доработки mcfly', 'ℹ️ F2: уже не надо', '⚠️ F9: такой находки нет']);
   assert.equal(pendingFindings(p, c), 0); assert.equal(summaryKeyboard(p, c).length, 0);
-  assert.match(findingsView(p, c).text, /Новых находок нет/);
+  assert.match(findingsEmpty(p, c), /Новых находок нет/);
   assert.doesNotMatch(fs.readFileSync(c.findings.inbox, 'utf8'), /Первый прогон почти пустой/);
 });
 

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -63,6 +63,9 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
             [--how <t>] [--ref <t>] [--needs-owner <t>] [--new-arguments <t>] [--differs <t>]   добавить предложение;
             похожее на заведённое (team, research) — отказ, если это другое: --differs "чем отличается"
+  ideas card <Iн> --title <t> --now <t> --after <t> --why <t> --priority <1|2|3|4> --effect <daily|sometimes|none> [--image <путь,…>]
+                                                  карточка пункта для владельца: «сейчас», «будет» с примером, «почему важно»; важность (1 — поломка,
+                                                  2 — для ближайшей вехи, 3 — полезно, 4 — когда-нибудь) и заметность; готовую можно поправить частично
   ideas edit <Iн> [--title <t>] [--benefit <t>] [--how <t>] [--size <S|M|L>] [--needs-owner <t>]   поправить текст пункта (в прогоне — только «в списке» и заведённого в этом же прогоне)
   ideas set <Iн> proposed|taken|rejected|done [--note <t>]   решение владельца в сессии (в прогоне запрещено)
   ideas done <Iн,…> --change <имя>                закрыть взятый пункт по изменению из архива (можно в прогоне)
@@ -111,6 +114,7 @@ export const runExitCode = (status) => (['ok', 'dry-run', 'missed', 'locked'].in
 
 export async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: {
+    now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
     change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' }, archived: { type: 'boolean' }, days: { type: 'string' }, paused: { type: 'boolean' }, topic: { type: 'string' } } });
@@ -231,7 +235,7 @@ export async function main(argv) {
         // 0.26.13: при пяти и больше близких пункты с одним общим словом не показываются
         const { shown, hidden } = values.like ? likeShown(likeScored(byStatus, values.like), values.like) : { shown: byStatus, hidden: 0 };
         for (const x of shown) {
-          const st = (x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status) + (isPaused(x, cfg) ? `, на паузе: ${x.paused}` : '') + (isArchivedIdea(data, x.id) ? ', в архиве' : '');
+          const st = (x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status) + (isPaused(x, cfg) ? `, на паузе: ${x.paused}` : isSnoozed(x, now) ? `, отложено владельцем до ${x.snooze_until}` : '') + (isArchivedIdea(data, x.id) ? ', в архиве' : '');
           if (values.short) { log(`${x.id} [${st}] ${x.title}`); continue; }
           log(`${x.id} [${st}] ${x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда'} · ${x.size} — ${x.title}${x.change ? ` → ${x.change}` : ''}${x.reject_note || x.discuss_note ? ` — причина: ${x.reject_note || x.discuss_note}` : ''}`);
         }
@@ -258,6 +262,15 @@ export async function main(argv) {
         const r = editIdea(data, rest[0], { title: values.title, benefit: values.benefit, how: values.how, size: values.size, needsOwner: values['needs-owner'] }, { runId: runIdEnv, now });
         if (r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
         saveIdeas(p, data); log(`${r.idea.id}: поправлено — ${r.changed.join(', ')}`); return 0;
+      }
+      if (sub === 'card') {
+        // 0.30.0: карточка пункта для владельца — простой текст, важность, заметность, картинки; можно в прогоне: само предложение не меняется
+        const images = String(values.image || '').split(',').map((x) => x.trim()).filter(Boolean);
+        const lost = images.filter((rel) => path.isAbsolute(rel) || !sampleImage(projectDir, rel));
+        if (lost.length) { console.error(`Картинка не найдена: ${lost.join(', ')} — нужен PNG или JPG, путь от корня проекта ${projectDir}`); return 1; }
+        const r = setCard(data, rest[0], { title: values.title, now: values.now, after: values.after, why: values.why, priority: values.priority, effect: values.effect, images }, now);
+        if (r.error) { console.error(`${rest[0] || '(номер не указан)'}: ${r.error}`); return 1; }
+        saveIdeas(p, data); log(`${r.idea.id}: карточка готова`); return 0;
       }
       if (sub === 'add') {
         try {
@@ -325,7 +338,7 @@ export async function main(argv) {
         if (!done.length) { log('Пунктов с такой пометкой нет — список не изменён'); return 0; }
         saveIdeas(p, data); log(`Пауза снята: ${done.map((x) => x.id).join(', ')}`); return 0;
       }
-      console.error('mcfly ideas list | show | add | set | done | first | hold | archive | pause | unpause'); return 1;
+      console.error('mcfly ideas list | show | add | card | set | done | first | hold | archive | pause | unpause'); return 1;
     }
     case 'question': {
       const data = loadQuestions(p);

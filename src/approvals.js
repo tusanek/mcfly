@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import crypto from 'node:crypto';
-import { readText, writeText, exists, truncate } from './util.js';
+import { readText, writeText, exists, truncate, dayOf } from './util.js';
 import { autoDefault } from './config.js';
 
 export const priorityOf = (change) => Number(change.mcfly?.priority ?? 100);
@@ -30,6 +30,15 @@ export function listChanges(changesDir) {
     .map((d) => readChange(path.join(changesDir, d.name)))
     .sort((a, b) => (priorityOf(a) - priorityOf(b)) || a.name.localeCompare(b.name));
 }
+/** 0.30.0: пометки «отложен» и «замечание владельца» относятся к ждущему плану — любое решение или новый запрос их снимает. */
+const settled = ({ snooze_until: _s, remark: _r, ...rest }) => rest;
+/** Вернуть метаданные одобрения как были — «↩ Отменить» в карточках (0.30.0). */
+export const restoreMeta = (change, mcfly) => writeMeta(change, mcfly);
+/** «⏰ Отложить» план, ждущий одобрения (0.30.0): до даты ГГГГ-ММ-ДД он не показывается и молчанием не одобряется. */
+export function snoozeChange(change, until) { return writeMeta(change, { ...change.mcfly, snooze_until: until }); }
+export function isSnoozed(change, now = new Date()) { const d = dayOf(change.mcfly?.snooze_until); return change.mcfly?.approval === 'pending' && !!d && now < d; }
+/** Замечание владельца к плану (0.30.0): команда поправит план и запросит одобрение снова; молчанием такой план не одобряется. */
+export function remarkChange(change, text) { return writeMeta(change, { ...change.mcfly, remark: [change.mcfly.remark, String(text).trim()].filter(Boolean).join('\n') }); }
 function writeMeta(change, mcfly) {
   const meta = { ...change.meta, mcfly };
   writeText(path.join(change.dir, '.openspec.yaml'), YAML.stringify(meta));
@@ -37,12 +46,12 @@ function writeMeta(change, mcfly) {
   return change;
 }
 export function requestApproval(change, { category = 'spec', priority, now = new Date(), idea, ideas = [], condense = null } = {}) {
-  return writeMeta(change, { ...change.mcfly, approval: 'pending', category, ...(condense ? { condense } : {}), ...(priority != null ? { priority: Number(priority) } : {}), ...(idea ? { idea } : {}), ...(ideas.length > 1 ? { ideas } : {}), requested_at: now.toISOString(), decided_at: '', by: '', note: '' });
+  return writeMeta(change, { ...settled(change.mcfly), approval: 'pending', category, ...(condense ? { condense } : {}), ...(priority != null ? { priority: Number(priority) } : {}), ...(idea ? { idea } : {}), ...(ideas.length > 1 ? { ideas } : {}), requested_at: now.toISOString(), decided_at: '', by: '', note: '' });
 }
 /** Категория эскалации изменения — для плана, одобряемого без запроса (доделка, 0.17.0). */
 export function writeCategory(change, category) { return writeMeta(change, { ...change.mcfly, category }); }
 export function setApproval(change, status, by, note = '', now = new Date(), { priority } = {}) {
-  return writeMeta(change, { ...change.mcfly, approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
+  return writeMeta(change, { ...settled(change.mcfly), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
 }
 /** Мелкое изменение: задач не больше escalation.small_change_max_tasks (0 — мелких нет). */
 export function isSmallChange(change, cfg) {
@@ -52,12 +61,14 @@ export function isSmallChange(change, cfg) {
 /** Срок авто-одобрения: у мелких изменений — escalation.small_approval_deadline_hours, у остальных — approval_deadline_hours. */
 export function approvalDeadline(change, cfg) {
   const hours = isSmallChange(change, cfg) ? cfg.escalation.small_approval_deadline_hours : cfg.escalation.approval_deadline_hours;
-  return new Date(new Date(change.mcfly.requested_at || 0).getTime() + hours * 3600_000);
+  // 0.30.0: у отложенного срок идёт от даты возврата — иначе план одобрился бы в ту же минуту, как вернулся
+  const from = Math.max(new Date(change.mcfly.requested_at || 0).getTime(), dayOf(change.mcfly.snooze_until)?.getTime() || 0);
+  return new Date(from + hours * 3600_000);
 }
 /** План по пункту списка предложений (mcfly.idea, 0.7.0) молчанием не одобряется — только кнопкой владельца. */
 // 0.17.0: план, который команда вернула владельцу (mcfly.held), молчанием тоже не одобряется
 // 0.26.0 (F66): сжатие требования одобряет только владелец — требования его договор с командой, молчание тут не согласие
-export function isAutoApprovable(change, cfg) { return !change.mcfly.idea && !change.mcfly.held && !change.mcfly.condense && !change.mcfly.plan_code?.length && autoDefault(cfg, change.mcfly.category || 'spec'); }
+export function isAutoApprovable(change, cfg) { return !change.mcfly.idea && !change.mcfly.held && !change.mcfly.remark && !change.mcfly.condense && !change.mcfly.plan_code?.length && autoDefault(cfg, change.mcfly.category || 'spec'); }
 /** Строка о сжатии требования для карточки одобрения (0.26.0): « — сжатие требования «X»: было N знаков, станет M» или ''. */
 /** 0.28.5 (F19): код вне openspec в коммитах плана — пометка в метаданных и строка для владельца. */
 // 0.28.9: пометка пересчитывается при каждом запросе — пустой список снимает прежнюю (ложную или уже убранную) пометку
@@ -139,6 +150,7 @@ export function fastTrackBlock(change, ideaItems, cfg, category = change.mcfly.c
   if (big) return `пункт ${big.id} размера ${big.size} — такие владелец одобряет сам`;
   if (!autoDefault(cfg, category)) return `категория ${category} — только решение владельца`;
   if (change.mcfly.held) return 'план уже возвращали на одобрение';
+  if (change.mcfly.remark) return 'владелец оставил замечание к плану — исправленный план он смотрит сам';
   const tasks = change.tasksDone + change.tasksOpen;
   if (!tasks) return 'в плане нет задач';
   if (tasks > cfg.limits.max_tasks_per_change) return `задач ${tasks} — больше limits.max_tasks_per_change`;
@@ -206,7 +218,7 @@ function linesIntact(change, saved) {
 }
 /** Одобрить быстрым путём: решение кода по признакам плана; отпечаток плана сохраняется в метаданных. */
 export function approveFast(change, note = '', now = new Date(), { by = 'fast', followupOf = '' } = {}) {
-  return writeMeta(change, { ...change.mcfly, approval: 'approved', decided_at: now.toISOString(), by, note, fast_hash: planHash(change), fast_lines: planLines(change), fast_kind: fastKind(change), ...(followupOf ? { followup_of: followupOf } : {}) });
+  return writeMeta(change, { ...settled(change.mcfly), approval: 'approved', decided_at: now.toISOString(), by, note, fast_hash: planHash(change), fast_lines: planLines(change), fast_kind: fastKind(change), ...(followupOf ? { followup_of: followupOf } : {}) });
 }
 /** План быстро одобренного изменения тот же, что был при одобрении (нет отпечатка — не тот же). */
 export const fastPlanIntact = (change) => Boolean(change.mcfly.fast_hash) && (change.mcfly.fast_hash === planHash(change) || linesIntact(change, change.mcfly.fast_lines));
@@ -258,20 +270,20 @@ export const isFastApproved = (change) => change.mcfly.approval === 'approved' &
  * прогона убирает папку такого изменения.
  */
 export function closeChange(change, by, note = '', now = new Date()) {
-  return writeMeta(change, { ...change.mcfly, approval: 'rejected', closed: true, decided_at: now.toISOString(), by, note: note || 'закрыто владельцем без работы' });
+  return writeMeta(change, { ...settled(change.mcfly), approval: 'rejected', closed: true, decided_at: now.toISOString(), by, note: note || 'закрыто владельцем без работы' });
 }
 /**
  * Вернуть быстро одобренный план на одобрение владельца (0.16.0, `mcfly approval hold`): страховка — можно и команде
  * в прогоне, потому что только ужесточает. Повторно быстрым путём такой план не одобрится (mcfly.held).
  */
 export function holdApproval(change, note = '', now = new Date()) {
-  return writeMeta(change, { ...change.mcfly, approval: 'pending', held: true, requested_at: now.toISOString(), decided_at: '', by: '', note });
+  return writeMeta(change, { ...settled(change.mcfly), approval: 'pending', held: true, requested_at: now.toISOString(), decided_at: '', by: '', note });
 }
-export const pendingApprovals = (changes) => changes.filter((c) => c.mcfly.approval === 'pending');
+/** Ждут решения владельца; отложенные им до даты (0.30.0) — нет. */
+export const pendingApprovals = (changes, now = new Date()) => changes.filter((c) => c.mcfly.approval === 'pending' && !isSnoozed(c, now));
 /** Дата ГГГГ-ММ-ДД, с которой отложенное изменение снова в работе (0.7.6); null — не отложено или дата кривая. */
 export function pausedUntil(change) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(change.mcfly?.paused_until || ''));
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  return dayOf(change.mcfly?.paused_until);
 }
 export const isPaused = (change, now = new Date()) => { const d = pausedUntil(change); return Boolean(d) && now < d; };
 const hasWork = (c) => c.mcfly.approval === 'approved' && c.tasksOpen > 0;

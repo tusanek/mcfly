@@ -1,16 +1,16 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { readText, writeText, fmtShort, fmtDay, fmtDuration, truncate, pad2, commandText } from './util.js';
+import { readText, writeText, fmtShort, fmtDay, fmtDuration, truncate, pad2, commandText, dayOf } from './util.js';
 import { readMetrics, aggregate } from './metrics.js';
 import { loadQuestions, openQuestions } from './questions.js';
-import { listChanges, pendingApprovals, approvedWithWork, approvalDeadline, isAutoApprovable, isPaused, pausedUntil, proposalSamples, isFastApproved, sampleImage } from './approvals.js';
+import { listChanges, pendingApprovals, approvedWithWork, approvalDeadline, isAutoApprovable, isPaused, isSnoozed, pausedUntil, proposalSamples, isFastApproved, sampleImage } from './approvals.js';
 import { autoDefault } from './config.js';
 import { parseSlot } from './window.js';
 import { currentRun } from './runner.js';
 import { hasActions, listActions, getAction } from './action-config.js';
 import { currentAction, offerKeyboard, isTrusted } from './actions.js';
-import { loadIdeas, visibleIdeas, ideasBrief, takenInOrder } from './ideas.js';
-import { findingsView, pendingFindings } from './findings.js';
+import { loadIdeas, ideasBrief, takenInOrder } from './ideas.js';
+import { pendingFindings } from './findings.js';
 import { escHtml, inline, splitHtml, reportSections, plainWords, plainHtml, reportNeeds, progressWords, nextRunText, runsByStatus, STATUS_RU, QUOTA_WARN, summaryKeyboard, changeTitle, planLabels } from './summary.js';
 
 /**
@@ -23,7 +23,7 @@ const VIEW_WORDS = {
   stats: ['/stats', 'статистика'],
   last: ['/last', 'последний прогон'],
   help: ['/help', '/start', 'помощь', 'справка'],
-  ideas: ['/ideas', 'предложения', 'идеи'],
+  ideas: ['/ideas', 'предложения', 'идеи', 'разобрать', 'разобрать по одному'],
   findings: ['/findings', 'находки', 'находки для mcfly'],
   queue: ['/queue', 'очередь', 'очередь работ'],
 };
@@ -105,6 +105,7 @@ const changeLine = (p, cfg, c, now = new Date(), labels = new Map()) => {
   const st = c.mcfly.approval;
   const title = changeTitle(p, c, escHtml);
   const steps = progressWords(p.projectDir, c);
+  if (isSnoozed(c, now)) return `⏰ <b>${title}</b> — план отложен вами до ${escHtml(fmtDay(dayOf(c.mcfly.snooze_until)))}`;
   if (st === 'pending' && c.mcfly.held) return `↩ <b>${title}</b> — команда вернула план вам: ${escHtml(truncate(String(c.mcfly.note || 'без пояснения').replace(/\s+/g, ' '), 160))}`;
   if (st === 'pending' && c.mcfly.idea) return `⏳ <b>${title}</b> — ждёт вашего решения, само не одобрится`;
   const label = labels.get(c.name);
@@ -277,7 +278,7 @@ export function helpView(p, cfg) {
     '🎯 «цели» или /goals — цель проекта, ближайшая веха и чек-лист до MVP (файл mcfly/goals.md)',
     '📊 «статистика» или /stats — прогоны, задачи, изменения и вопросы к вам за 7 дней и всего',
     '📰 «последний прогон» или /last — пересказ простыми словами: что сделано, зачем, что дальше и что нужно от вас',
-    ...(cfg.ideas?.enabled ? ['💡 «предложения» или /ideas — что команда может сделать дальше: ваш бэклог и идеи команды'] : []),
+    ...(cfg.ideas?.enabled ? ['💡 «предложения» или /ideas — всё, что ждёт вашего решения, карточками по одной: планы, предложения, находки'] : []),
     '📋 «очередь» — что команда делает и планирует и в каком порядке; кнопка «⬆ Вперёд» ставит задачу первой',
     '❓ «помощь» или /help — это сообщение',
     '',
@@ -290,13 +291,13 @@ export function helpView(p, cfg) {
     '⛔ «отклоняю имя-изменения причина» — отказать, например «отклоняю site-design не сейчас»',
     '💬 «Q12: ответ» — ответ на вопрос команды; «Q12: по умолчанию» — согласиться с ответом по умолчанию',
     '↩️ Ответ свайпом на сообщение с одним вопросом — ответ на этот вопрос, «Q12:» писать не нужно',
-    ...(cfg.ideas?.enabled ? ['✅ / ⏸ кнопки под предложениями — «Берём» (план пришлёт ближайший прогон) или «Не сейчас» (обсудим в сессии)', '💡 «идея: текст» — добавить свою идею в список предложений'] : []),
+    ...(cfg.ideas?.enabled ? ['🗂 Планы, предложения и находки приходят карточками по одной, самое важное первым: кнопками решаете, ответом на карточку — пишете, что поправить; любое решение можно отменить, кроме «Передать»', '💡 «идея: текст» — добавить свою идею в список предложений'] : []),
     '🔔 «напомни 19:00 текст» — напоминание в этот чат (ещё «завтра 10:00», «08.11 10:00», «через 2 ч»); названа кнопка из «🛠 Действия» — она будет под напоминанием, рядом «⏰ Через час»',
     '🔔 «напоминания» или /reminders — что поставлено, с кнопками отмены',
     '🏠 «проживи [что посмотреть]» — ближайший прогон пройдёт весь продукт как вы и пришлёт отчёт с пожеланиями',
     ...(cfg.ideas?.enabled ? ['😖 «неудобно: текст» — жалоба на удобство: команда займётся ею первым делом, раньше новых функций'] : []),
     '👀 «Как будет выглядеть» под планом — образцы сообщений и экранов до одобрения, если они есть в плане',
-    ...(cfg.findings?.enabled !== false ? ['📮 «mcfly: текст» — что не так в самом mcfly (а не в проекте): сразу уйдёт в общий ящик его доработки; «находки» — то, что заметила команда, с кнопками «Передать» / «Не надо»'] : []),
+    ...(cfg.findings?.enabled !== false ? ['📮 «mcfly: текст» — что не так в самом mcfly (а не в проекте): сразу уйдёт в общий ящик его доработки; «находки» — то, что заметила команда, карточками с кнопками «Передать» / «Не надо»'] : []),
     '📝 Любой другой текст — заметка команде, её прочтёт ближайший прогон',
     ...(hasActions(cfg) ? ['', '<b>Действия</b>', `🛠 «действия» или /actions — ${actionsHelp(cfg)}; итог приходит сообщением`] : []),
     '',
@@ -305,66 +306,11 @@ export function helpView(p, cfg) {
 }
 
 const SIZE_RU = { S: 'небольшая работа', M: 'средняя работа', L: 'большая работа' };
-const IDEA_TEXT_MAX = 1500;
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const ideaOwner = (x) => (x.source === 'owner-backlog' || x.source === 'owner-note' ? 'ваш' : 'команда');
-/** Пункт списка: заголовок, название, что даст, откуда, что понадобится от владельца. */
-function ideaLines(x) {
-  return [
-    `💡 ${escHtml(x.id)} · ${ideaOwner(x)}${SIZE_RU[x.size] ? ` · ${SIZE_RU[x.size]}` : ''}`,
-    `<b>${escHtml(x.title)}</b>`,
-    // Описание целиком (0.7.1): владелец выбирает по нему; потолок — только чтобы строка влезла в сообщение Telegram
-    `Что даст: ${escHtml(truncate(oneLine(x.benefit), IDEA_TEXT_MAX))}`,
-    ...(x.ref ? [`Откуда: ${escHtml(x.ref)}`] : []),
-    ...(x.needs_owner ? [`🙋 От вас понадобится: ${escHtml(x.needs_owner)}`] : []),
-  ];
-}
-const ideasPage = (data, cfg, page) => {
-  const all = visibleIdeas(data, Number.MAX_SAFE_INTEGER, cfg); // 0.28.0: без тем на паузе
-  const from = (Math.max(1, page) - 1) * cfg.ideas.show;
-  return { ...all, shown: all.proposed.slice(from, from + cfg.ideas.show), more: Math.max(0, all.proposed.length - from - cfg.ideas.show) };
-};
-/** 💡 Предложения (0.7.0): взятые и спланированные, лучшие пункты списка, отложенные на обсуждение. */
-export function ideasView(p, cfg, { page = 1 } = {}) {
-  const head = [`💡 <b>Предложения · ${escHtml(cfg.project)}</b>`];
-  if (!cfg.ideas?.enabled) return toParts([...head, '', 'Список предложений выключен в настройках проекта'].join('\n'));
-  const data = loadIdeas(p);
-  if (data.error) return toParts([...head, '', `⚠️ ${escHtml(data.error)} — список не прочитан, исправьте файл`].join('\n'));
-  const v = ideasPage(data, cfg, page);
-  const L = [...head];
-  if (v.active.length) {
-    const approval = Object.fromEntries(listChanges(p.openspecChanges).map((c) => [c.name, c.mcfly.approval]));
-    L.push('', ...v.active.map((x) => (x.status === 'taken' && x.held_at
-      // 0.24.0: пункт, который команда вернула без плана, — решение за владельцем (кнопки в сводке и «Статусе»)
-      ? `↩ ${escHtml(x.id)} — команда вернула вам: ${escHtml(truncate(x.held_note || 'без пояснения', 160))} — ${escHtml(x.title)}`
-      : x.status === 'taken' && x.parts?.length
-      ? `🧩 ${escHtml(x.id)} — делается частями, готово ${x.parts.length}, команда планирует следующую: ${escHtml(x.title)}`
-      : x.status === 'taken'
-      ? `${x.first_at ? '⬆' : x.ux ? '😖' : '⏳'} ${escHtml(x.id)} — ${x.first_at ? 'поднят вперёд, прогон начнёт с него' : x.ux ? 'неудобно, команда займётся первым делом' : 'ждёт прогона'}: ${escHtml(x.title)}`
-      : approval[x.change] === 'approved'
-        ? `🔧 ${escHtml(x.id)} — план одобрен, команда делает: ${escHtml(x.title)}`
-        : `📝 ${escHtml(x.id)} — план готов, ждёт вашего решения в «Статусе»: ${escHtml(x.title)}`)));
-  }
-  if (v.shown.length) for (const x of v.shown) L.push('', ...ideaLines(x));
-  else if (!v.active.length) L.push('', 'Предложений пока нет: команда добавит их в следующем прогоне, или напишите «идея: …»');
-  if (v.more) L.push('', `… ещё ${v.more} — кнопка «Ещё ▸»`);
-  if (v.discuss) L.push('', `🗣 Обсудить в сессии: ${v.discuss}`);
-  return toParts(L.join('\n'));
-}
-/** Кнопки под «Предложениями»: «Берём» / «Не сейчас» для каждого показанного пункта и «Ещё ▸». */
-export function ideasKeyboard(p, cfg, { page = 1 } = {}) {
-  if (!cfg.ideas?.enabled) return [];
-  const data = loadIdeas(p); if (data.error) return [];
-  const v = ideasPage(data, cfg, page);
-  const rows = v.shown.map((x) => [{ text: `✅ Берём ${x.id}`, callback_data: `ib:${x.id}` }, { text: '⏸ Не сейчас', callback_data: `ix:${x.id}` }]);
-  if (v.more) rows.push([{ text: 'Ещё ▸', callback_data: `il:${Math.max(1, page) + 1}` }]);
-  return rows;
-}
-
 /** Очередь (0.16.0): изменения в порядке работы (одобренные и ждущие одобрения, без отложенных) и взятые пункты в порядке планирования. */
 export function queueItems(p, cfg, now = new Date()) {
   const all = listChanges(p.openspecChanges);
-  const changes = all.filter((c) => approvedWithWork(all, now).includes(c) || c.mcfly.approval === 'pending');
+  const changes = all.filter((c) => approvedWithWork(all, now).includes(c) || (c.mcfly.approval === 'pending' && !isSnoozed(c, now)));
   const data = cfg.ideas?.enabled ? loadIdeas(p) : { ideas: [] };
   return { changes, taken: data.error ? [] : takenInOrder(data) };
 }
@@ -431,24 +377,14 @@ export async function sendSamples(tg, chatId, p, cfg, name) {
   return samples.length;
 }
 
-const VIEWS = { status: statusView, goals: goalsView, stats: statsView, last: lastView, help: helpView, ideas: ideasView, queue: queueView, findings: (p, cfg) => toParts(findingsView(p, cfg).text) };
+const VIEWS = { status: statusView, goals: goalsView, stats: statsView, last: lastView, help: helpView, queue: queueView };
 /** Куски HTML ответа на команду обзора view. */
 export function renderView(view, p, cfg, opts = {}) { return VIEWS[view](p, cfg, opts); }
 
 /** Отправляет ответ на команду обзора с постоянной клавиатурой внизу чата. */
 export async function sendView(tg, chatId, view, p, cfg, opts = {}) {
-  // 📮 Находки (0.11.0): одно сообщение с кнопками «Передать» / «Не надо»
-  if (view === 'findings') {
-    const v = findingsView(p, cfg);
-    await tg.sendMessage(chatId, truncate(v.text, MAX), v.keyboard.length ? { html: true, keyboard: v.keyboard } : { html: true, replyKeyboard: mainKeyboard(cfg) });
-    return;
-  }
   for (const part of renderView(view, p, cfg, opts)) await tg.sendMessage(chatId, part, { html: true, replyKeyboard: mainKeyboard(cfg) });
   // «статус»: отдельным сообщением кнопки решений, как под сводкой, — одобрить/отклонить изменение, ответ по умолчанию на вопрос
-  if (view === 'ideas') {
-    const rows = ideasKeyboard(p, cfg, { page: opts.page || 1 });
-    if (rows.length) await tg.sendMessage(chatId, 'Выберите:', { html: true, keyboard: rows });
-  }
   if (view === 'queue') {
     const rows = queueKeyboard(p, cfg, { now: opts.now });
     if (rows.length) await tg.sendMessage(chatId, 'Поставить первой:', { html: true, keyboard: rows });

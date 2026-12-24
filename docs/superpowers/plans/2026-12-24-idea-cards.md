@@ -15,10 +15,10 @@
 - Отложенный план вернулся → не одобряется молчанием в ту же минуту.
 
 ## Задачи
-- [ ] 1. `src/ideas.js`: поля `card`, `priority`, `effect`, `images`, `mockup_at`, `remark`, `snooze_until`; `setCard`, `snoozeIdea`, `dropIdea`, `cardOrder`, `openIdeas(data, cfg, now)`. Тест `test/idea-cards.test.js`.
-- [ ] 2. `src/approvals.js`: `snoozeChange`, `remarkChange`, `restoreMeta`, `pendingApprovals(changes, now)` без отложенных, срок авто-одобрения.
-- [ ] 3. `src/answers.js`: «не нужно I7», «отложить I7 на неделю», «макет I7», замечание к пункту.
-- [ ] 4. `src/telegram.js`: `sendCard`/`editCard` (расширенное сообщение с файлами), разбор `cd:` и ответа на карточку.
-- [ ] 5. `src/cards.js`: лента, показ, кнопки, применение, отмена. `src/pull.js`, `src/overview.js`, `src/runner.js`, `src/summary.js` — вызов ленты вместо списков.
-- [ ] 6. `mcfly ideas card`, контекст прогона, шаг 5a, роли, шаблоны.
-- [ ] 7. README, CHANGELOG, версия.
+- [x] 1. `src/ideas.js`: поля `card`, `priority`, `effect`, `images`, `mockup_at`, `remark`, `snooze_until`; `setCard`, `snoozeIdea`, `cardOrder`, `openIdeas(data, cfg, now)`. Тест `test/cards.test.js` — на все задачи.
+- [x] 2. `src/approvals.js`: `snoozeChange`, `remarkChange`, `restoreMeta`, `pendingApprovals(changes, now)` без отложенных, срок авто-одобрения.
+- [x] 3. `src/answers.js`: «не нужно I7», «отложить I7 на неделю», «макет I7», замечание к пункту.
+- [x] 4. `src/telegram.js`: `sendCard`/`editCard` (расширенное сообщение с файлами), разбор `cd:` и ответа на карточку.
+- [x] 5. `src/cards.js`: лента, показ, кнопки, применение, отмена. `src/pull.js`, `src/overview.js`, `src/runner.js`, `src/summary.js` — вызов ленты вместо списков.
+- [x] 6. `mcfly ideas card`, контекст прогона, шаг 5a, роли, шаблоны.
+- [x] 7. README, CHANGELOG, версия.

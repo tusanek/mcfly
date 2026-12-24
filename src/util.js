@@ -39,6 +39,8 @@ export function fmtShort(d) { return `${pad2(d.getDate())}.${pad2(d.getMonth() +
 export function runId(d) { return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`; }
 export function fmtDuration(ms) { const m = Math.round(ms / 60000); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${pad2(m % 60)} мин`; }
 export function truncate(s, n) { return s.length <= n ? s : s.slice(0, n - 1) + '…'; }
+/** Дата ГГГГ-ММ-ДД → полночь этого дня; null — даты нет или она кривая. */
+export function dayOf(s) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null; }
 export function localDateKey(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 /**
  * Короткая блокировка файла lock на время fn (чтение-изменение-запись файла состояния несколькими процессами).

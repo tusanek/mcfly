@@ -6,11 +6,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { paths } from '../src/state.js';
-import { loadIdeas, saveIdeas, addIdea, visibleIdeas, ideasBrief, isPaused, pauseIdeas, unpauseIdeas, transitionIdea, openIdeas } from '../src/ideas.js';
+import { loadIdeas, saveIdeas, addIdea, cardOrder, ideasBrief, isPaused, pauseIdeas, unpauseIdeas, transitionIdea, openIdeas } from '../src/ideas.js';
 import { parseConfig } from '../src/config.js';
 import { buildContext } from '../src/context.js';
 import { buildLeadPrompt } from '../src/prompt.js';
-import { ideasView } from '../src/overview.js';
+import { cardFeed } from '../src/cards.js';
 import { cfg as baseCfg, bareProject } from './helpers.js';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'mcfly');
@@ -56,13 +56,11 @@ test('pauseIdeas: только пункты «в списке» и только 
 test('пункты на паузе: не на экране, не в счёте, не в сводке; убрали тему — вернулись как были', () => {
   const { p } = project(); const cfg = withPause(); const d = loadIdeas(p);
   pauseIdeas(d, cfg, 'phrases', ['I1', 'I4']); saveIdeas(p, d);
-  assert.deepEqual(visibleIdeas(d, 10, cfg).proposed.map((x) => x.id), ['I2']);
+  assert.deepEqual(cardOrder(d, cfg).map((x) => x.id), ['I2']);
   assert.equal(ideasBrief(p, cfg).proposed, 1);
-  const screen = ideasView(p, cfg).join('\n');
-  assert.ok(!screen.includes('Записать замер фразой') && !screen.includes('Спросить вес'), 'пунктов на паузе на экране нет');
-  assert.ok(!/пауз/i.test(screen), 'и строки о паузе нет — решение владельца');
+  assert.deepEqual(cardFeed(p, cfg).filter((x) => x.kind === 'idea').map((x) => x.key), ['I2'], 'карточек пунктов на паузе нет');
   const free = withPause({});
-  assert.deepEqual(visibleIdeas(d, 10, free).proposed.map((x) => x.id).sort(), ['I1', 'I2', 'I4']);
+  assert.deepEqual(cardOrder(d, free).map((x) => x.id).sort(), ['I1', 'I2', 'I4']);
   assert.equal(ideasBrief(p, free).proposed, 3);
 });
 

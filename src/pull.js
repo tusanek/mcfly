@@ -1,6 +1,7 @@
 import { createTelegram, extractMessages } from './telegram.js';
 import { applyMessages, parseMessage } from './answers.js';
 import { sendView, ensureBotMenu, sendSamples } from './overview.js';
+import { applyCard, showCard, openCards, cardKeyOf } from './cards.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { loadState, saveState } from './state.js';
 import { currentRun } from './runner.js';
 import { MCFLY_ROOT } from './prompt.js';
-import { ensureDir, readJson, pad2 } from './util.js';
+import { ensureDir, readJson, pad2, truncate } from './util.js';
 import { listChanges, approvedWithWork, pendingApprovals } from './approvals.js';
 import { summaryKeyboard, summaryRetryDue } from './summary.js';
 import { enqueueNotice, flushNotices } from './notices.js';
@@ -100,7 +101,7 @@ export async function pullAnswers({ projectDir, cfg, p, log = console.log, teleg
   let lock = acquirePullLock(p);
   for (let waited = 0; !lock && waited < lockWaitMs; waited += 250) { await sleep(250); lock = acquirePullLock(p); }
   if (!lock) { if (!quietEmpty) log('Ответы из Telegram сейчас забирает другой процесс (mcfly/logs/.pull.lock).'); return { applied: 0, messages: [], busy: true }; }
-  let messages, acks;
+  let messages, acks; const pressed = new Map(); // 0.30.0: сообщение с карточкой → что в нём показать
   let wantKeyboard = false; let started = false; let choiceRow = null; let lastChoice = null;
   try {
     const state = loadState(p);
@@ -137,12 +138,17 @@ export async function pullAnswers({ projectDir, cfg, p, log = console.log, teleg
     };
     // Сбой применения (не сеть) не должен оставлять offset на месте: иначе цикл применял бы ту же пачку каждые 12 с
     // (дубли в answers.md, повторные одобрения и «запусти»). Пачка пропускается, человек получает предупреждение.
-    try { acks = applyMessages(p, messages, { now, onRun, cfg }); }
+    for (const m of messages) if (m.replyId) { const key = cardKeyOf(p, m.replyId); if (key) m.cardKey = key; }
+    try { acks = applyMessages(p, messages.filter((m) => !m.card), { now, onRun, cfg }); }
     catch (e) { log(`Сообщения из Telegram не применены: ${errorLine(e)}`); acks = [`⚠️ Не удалось применить сообщения (${messages.length}): ${errorLine(e)}. Повторите их позже.`]; }
+    for (const m of messages.filter((x) => x.card)) {
+      try { const r = applyCard(p, cfg, m.card, now); m.toast = r.toast; pressed.set(m.id, r); }
+      catch (e) { log(`Кнопка карточки не применена: ${errorLine(e)}`); m.toast = `⚠️ Не получилось: ${errorLine(e)}`; }
+    }
     if (nextOffset) saveState(p, { ...loadState(p), telegram_offset: nextOffset });
   } finally { releasePullLock(p, lock); }
   // Нажатие кнопки ждёт ответа, иначе Telegram крутит на ней индикатор; устаревшее нажатие API отклоняет — не страшно.
-  for (const m of messages.filter((x) => x.callbackId)) { try { await tg.answerCallbackQuery(m.callbackId, 'Принято'); } catch {} }
+  for (const m of messages.filter((x) => x.callbackId)) { try { await tg.answerCallbackQuery(m.callbackId, m.card ? truncate(m.toast || '', 200) : 'Принято'); } catch {} }
   // Кнопки под ответом: после одобрения — «Запустить», если прогон не идёт и не запущен этим же сообщением; после отказа в запуске — одобрения.
   const approved = acks.some((a) => a.startsWith('✅ одобрено'));
   // 0.16.0: с вариантами числа изменений «Запустить» после одобрения — сразу ряд «▶️ 1 / 3 / 5», без лишнего вопроса
@@ -154,13 +160,24 @@ export async function pullAnswers({ projectDir, cfg, p, log = console.log, teleg
     try { await tg.sendMessage(cfg.telegram.chat_id, acks.join('\n'), { keyboard }); }
     catch (e) { log(`Ответ в Telegram не отправлен: ${errorLine(e)}; поставлен в очередь.`); enqueueNotice(p, { text: acks.join('\n'), keyboard }, now); }
   }
+  // Карточки (0.30.0): на месте нажатой — следующая; после одобрения плана — ещё и «Запустить»
+  for (const [id, r] of pressed) {
+    const extraRow = r.approved && !started && !currentRun(p) && cfg.run.telegram_start !== false ? afterApprove()[0] : null;
+    try { await showCard(tg, cfg.telegram.chat_id, p, cfg, { ...r, extraRow }, { messageId: id, now, log }); }
+    catch (e) { log(`Карточка не показана: ${errorLine(e)}`); }
+  }
   // Связь есть — дошлём то, что не ушло раньше (итоги прогонов, тревоги). Только задание answers: один отправитель очереди.
   // Команды обзора («статус», «цели», …) — после применения остальных сообщений, чтобы ответ уже видел, например, свежее одобрение.
   for (const m of messages) {
     const parsed = parseMessage(m.text); if (parsed.type !== 'view') continue;
     const view = parsed.view;
+    if (view === 'ideas' || view === 'findings') {
+      try { await openCards(tg, cfg.telegram.chat_id, p, cfg, { only: view === 'findings' ? view : '', now, log }); }
+      catch (e) { log(`Карточки не открыты: ${errorLine(e)}`); }
+      continue;
+    }
     // проверки offer (команды из раздела actions) — только на «статус» владельца
-    try { await sendView(tg, cfg.telegram.chat_id, view, p, cfg, { now, offers: String(m.fromId) === ownerId(cfg), page: parsed.page }); }
+    try { await sendView(tg, cfg.telegram.chat_id, view, p, cfg, { now, offers: String(m.fromId) === ownerId(cfg), }); }
     catch (e) { log(`Ответ на «${view}» не отправлен: ${errorLine(e)}`); }
   }
   // «👀 Как будет выглядеть» (0.10.0): образцы из плана — после применения остальных сообщений

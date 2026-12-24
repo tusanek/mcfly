@@ -31,7 +31,7 @@ export const DEFAULT_CONFIG = {
   // Действия владельца из Telegram (0.6.0): { <id>: { title, run, describe?, prepare?, offer?, followups?, timeout_minutes?, confirm?, during_run?, vpn? } }
   actions: {},
   // Список предложений (0.7.0): enabled false — прежнее поведение (команда без одобренной работы планирует сама)
-  ideas: { enabled: true, backlog: '', per_run: 2, per_idle_run: 4, show: 7, research: true, plan_ahead: 1, fast_sizes: [], fast_edits: false, archive_days: 14, paused: {} }, // paused (0.28.0): темы на паузе { ключ: причина }; // archive_days (0.27.0): решённые пункты старше — в mcfly/ideas-archive.yaml, 0 — не переносить; // fast_edits (0.17.0): мелкая правка существующего видимого по пункту S — тоже быстрым путём; // fast_sizes (0.16.0): размеры взятых пунктов, чей план без видимых изменений одобряется сразу
+  ideas: { enabled: true, backlog: '', per_run: 2, per_idle_run: 4, show: 7, research: true, plan_ahead: 1, fast_sizes: [], fast_edits: false, archive_days: 14, paused: {}, cards_per_run: 10 }, // show — с 0.30.0 не используется (карточки по одной), оставлен для прежних настроек; cards_per_run (0.30.0): сколько карточек старых пунктов команда готовит за прогон, 0 — не готовить; // paused (0.28.0): темы на паузе { ключ: причина }; // archive_days (0.27.0): решённые пункты старше — в mcfly/ideas-archive.yaml, 0 — не переносить; // fast_edits (0.17.0): мелкая правка существующего видимого по пункту S — тоже быстрым путём; // fast_sizes (0.16.0): размеры взятых пунктов, чей план без видимых изменений одобряется сразу
   // Навыки Claude Code для задач с интерфейсом (0.10.0), например ['impeccable']: их вызывают дизайнер и разработчик
   design: { skills: [] },
   // Общие папки в worktree команды (0.18.0), например ['miniapp/node_modules']: ставятся в основном каталоге, разработчик подключает ссылками (mcfly worktree link)
@@ -108,6 +108,7 @@ export function validate(cfg) {
   if (typeof ideas.research !== 'boolean') errors.push('ideas.research: true или false');
   if (typeof ideas.backlog !== 'string') errors.push('ideas.backlog: строка — где бэклог владельца');
   for (const k of ['per_run', 'per_idle_run']) if (!(Number.isInteger(ideas[k]) && ideas[k] >= 0)) errors.push(`ideas.${k}: целое число от 0`);
+  if (!(Number.isInteger(ideas.cards_per_run) && ideas.cards_per_run >= 0)) errors.push('ideas.cards_per_run: целое число от 0 — сколько карточек старых пунктов готовить за прогон');
   if (!(Number.isInteger(ideas.show) && ideas.show >= 1)) errors.push('ideas.show: целое число от 1');
   if (!(Number.isInteger(ideas.archive_days) && ideas.archive_days >= 0)) errors.push('ideas.archive_days: целое число от 0 — через сколько дней решённые пункты уходят в архив (0 — не переносить)');
   // 0.28.0: темы на паузе — { ключ: причина }; пустой раздел (null) — тем нет

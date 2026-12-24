@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { readText, fmtShort, exists, truncate } from './util.js';
 import { loadQuestions, openQuestions } from './questions.js';
-import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, priorityOf, dependencyOrder } from './approvals.js';
+import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, priorityOf, dependencyOrder, isSnoozed as planSnoozed } from './approvals.js';
 import { branchProgress, teamWorktrees } from './git.js';
 import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
 import { oversizeSpecs, loadDeclinedCondense } from './specs.js';
-import { loadIdeas, takenInOrder, syncDoneIdeas, openIdeas, isPaused, pausedTopics } from './ideas.js';
+import { cardOrder, isSnoozed, loadIdeas, takenInOrder, syncDoneIdeas, openIdeas, isPaused, pausedTopics } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
 
 export function isMcflyProject(p) { return exists(p.config); }
@@ -60,16 +60,19 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   // 0.28.1 (F15): возвращённые владельцу планы и сжатия требований в запас планов по взятым пунктам не идут
   const stock = pend.filter((c) => !c.mcfly.held && !c.mcfly.condense).length;
   L.push('', `Ожидают одобрения (${pend.length}${stock !== pend.length ? `; в запасе планов ${stock} — возвращённые владельцу и сжатия требований не в счёт` : ''}):`);
-  for (const c of pend) L.push(`- ${c.name} (запрошено ${c.mcfly.requested_at ? fmtShort(new Date(c.mcfly.requested_at)) : '?'})${c.mcfly.held ? ' — возвращено владельцу командой, ждёт его решения: не реализовывать' : c.mcfly.condense ? ' — сжатие требования, ждёт владельца' : ''}`);
+  for (const c of pend) L.push(`- ${c.name} (запрошено ${c.mcfly.requested_at ? fmtShort(new Date(c.mcfly.requested_at)) : '?'})${c.mcfly.remark ? ` — ЗАМЕЧАНИЕ ВЛАДЕЛЬЦА: «${truncate(String(c.mcfly.remark).replace(/\s+/g, ' '), 1000)}» — поправь план и образцы по нему и запроси одобрение снова (mcfly approval request)` : ''}${c.mcfly.held ? ' — возвращено владельцу командой, ждёт его решения: не реализовывать' : c.mcfly.condense ? ' — сжатие требования, ждёт владельца' : ''}`);
   const paused = pausedChanges(changes);
   if (paused.length) {
     L.push('', `Отложены владельцем до даты — не брать, не планировать заново (${paused.length}):`);
     for (const c of paused) L.push(`- ${c.name}: до ${c.mcfly.paused_until}${c.mcfly.pause_note ? ` — ${truncate(String(c.mcfly.pause_note).replace(/\s+/g, ' '), 160)}` : ''}`);
   }
+  // 0.30.0: план, отложенный владельцем до даты, — не в очереди и не в запасе планов
+  const snoozed = changes.filter((c) => planSnoozed(c, now));
+  if (snoozed.length) L.push('', `Планы отложены владельцем до даты — не реализовывать, не планировать заново (${snoozed.length}): ${snoozed.map((c) => `${c.name} — до ${c.mcfly.snooze_until}`).join('; ')}`);
   // 0.17.0: закрытые владельцем без работы — команда убирает их папки, чтобы прогоны на них не натыкались
   const closed = changes.filter((c) => c.mcfly.closed && c.mcfly.approval === 'rejected');
   if (closed.length) L.push('', `Закрыты владельцем без работы — в шаге 0 удали папку изменения (openspec/changes/<имя>) и его ветку change/<имя>, закоммить, работу по ним не веди (${closed.length}): ${closed.map((c) => c.name).join(', ')}`);
-  const other = changes.filter((c) => !work.includes(c) && !pend.includes(c) && !paused.includes(c) && !closed.includes(c));
+  const other = changes.filter((c) => !work.includes(c) && !pend.includes(c) && !paused.includes(c) && !closed.includes(c) && !snoozed.includes(c));
   if (other.length) { L.push('', 'Прочие изменения:'); for (const c of other) L.push(`- ${c.name}: одобрение=${c.mcfly.approval || 'не запрошено'}, задач открыто ${c.tasksOpen}`); }
   const worktrees = teamWorktrees(p.projectDir);
   const team = worktrees.filter((w) => w.team); const others = worktrees.filter((w) => !w.team);
@@ -88,6 +91,7 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     const by = (s) => d.ideas.filter((x) => s.includes(x.status));
     // Названия пишут владелец и команда (в том числе по страницам из интернета): в контекст — одной строкой и коротко.
     const short = (s) => truncate(String(s || '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim(), 120);
+    const long = (s) => truncate(String(s || '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim(), 1000);
     const named = (list) => (list.length ? list.map((x) => `${x.id} «${short(x.title)}»`).join(', ') : 'нет');
     L.push('', 'Предложения (mcfly/ideas.yaml):');
     if (d.error) L.push(`⚠️ ${d.error} — список не прочитан, mcfly ideas add не сработает; сообщи в отчёте`);
@@ -95,11 +99,12 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       const proposed = openIdeas(d, cfg); const own = proposed.filter((x) => x.source === 'owner-backlog' || x.source === 'owner-note').length;
       // 0.10.0: жалобы владельца «неудобно: …» — раньше остальных взятых
       // 0.16.0: поднятые владельцем «⬆ Вперёд» — раньше всех; размер нужен для быстрого пути (ideas.fast_sizes)
-      const taken = takenInOrder(d);
+      const taken = takenInOrder(d); const remarked = taken.filter((x) => x.remark).map((x) => `${x.id} — «${long(x.remark)}»`);
       const ux = taken.filter((x) => x.ux).map((x) => x.id); const first = taken.filter((x) => x.first_at).map((x) => x.id); const reverts = taken.filter((x) => x.revert_of).map((x) => `${x.id} — откат слияния изменения ${x.revert_of}`);
       const sized = cfg.ideas.fast_sizes?.length ? (list) => (list.length ? list.map((x) => `${x.id} [${x.size}] «${short(x.title)}»`).join(', ') : 'нет') : named;
       const marks = [first.length ? `${first.join(', ')} — владелец поднял «вперёд», планируй и делай их раньше всех` : '', ux.length ? `${ux.join(', ')} — жалобы «неудобно», планируй и делай их первыми` : '', reverts.length ? `возврат по кнопке владельца: ${reverts.join('; ')}` : ''].filter(Boolean);
       L.push(`Взятые владельцем — спланируй по порядку: ${sized(taken)}${marks.length ? ` (${marks.join('; ')})` : ''}`);
+      if (remarked.length) L.push(`Замечания владельца ко взятым — учти в плане: ${remarked.join('; ')}`);
       if (taken.length) L.push('Взятый пункт, план по которому не нужен или невозможен (проблемы нет, правит отложенное изменение, дубль), не пропускай молча: mcfly ideas hold <Iн> --note "<почему>"');
       // 0.24.0 (F56, F11, F60): возвращённые владельцу — не работа; решение кнопкой в сводке
       const held = d.ideas.filter((x) => x.status === 'taken' && x.held_at);
@@ -110,6 +115,15 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       const inParts = taken.filter((x) => x.parts?.length);
       if (inParts.length) L.push(`Делаются частями: ${inParts.map((x) => `${x.id} — готово ${x.parts.length} (${x.parts.join(', ')})`).join('; ')}. Следующую часть планируй с --part; всё сделано — mcfly ideas done <Iн> --change <последняя часть>; владелец ответом отказался от следующей части или просил подождать — не планируй и не закрывай сам: mcfly ideas hold <Iн> --note "<что ответил владелец>"`);
       L.push(`В списке: ${proposed.length} (ваших ${own}, команды ${proposed.length - own})`);
+      // 0.30.0: карточки для владельца — сначала то, о чём он просил сам, потом старые пункты без карточки, с верхних
+      const order = cardOrder(d, cfg, now);
+      const asked = order.filter((x) => x.remark_new); const mock = order.filter((x) => x.mockup_at && !x.remark_new);
+      if (asked.length) L.push(`Карточки с замечанием владельца — перепиши по нему (mcfly ideas edit и card): ${asked.map((x) => `${x.id} — «${long(x.remark)}»`).join('; ')}`);
+      if (mock.length) L.push(`Владелец просит макет — mcfly:designer, потом mcfly ideas card <Iн> --image <путь>: ${named(mock)}`);
+      const bare = order.filter((x) => !x.card); const batch = bare.slice(0, cfg.ideas.cards_per_run ?? 0);
+      if (batch.length) L.push(`Без карточки ${bare.length}, подготовь в этом прогоне (mcfly ideas card): ${batch.map((x) => x.id).join(', ')}`);
+      const later = d.ideas.filter((x) => isSnoozed(x, now)).length;
+      if (later) L.push(`Отложены владельцем до даты: ${later} — не дублируй, карточки не готовь`);
       // 0.28.0: темы на паузе — пункты не показываются владельцу и не планируются; новые по теме не заводятся (шаг 5a)
       const topics = Object.entries(pausedTopics(cfg));
       if (topics.length) { const n = d.ideas.filter((x) => isPaused(x, cfg)).length; L.push(`Темы на паузе (ideas.paused, решение владельца): ${topics.map(([k, v]) => `${k} — ${short(v)}`).join('; ')}${n ? `; пунктов на паузе: ${n} — не планировать, не дублировать` : ''}`); }
