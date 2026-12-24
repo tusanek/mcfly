@@ -29,7 +29,7 @@ import { standStopAll } from './stand.js';
 import { emulatorStopAll, findSdk } from './emulator.js';
 import { commandsTrusted, UNTRUSTED_COMMANDS, untrustedRun, binsUntrusted } from './trust.js';
 import { ensureDir, writeJson, appendText, readJson, readText, runId as makeRunId, fmtLocal, fmtShort, fmtDuration, pad2, truncate } from './util.js';
-import { readPower } from './power.js';
+import { readPower, sleptBetween } from './power.js';
 
 /** Команда процесса по pid (ps) или null, если узнать не удалось. */
 function processCommand(pid) {
@@ -230,8 +230,10 @@ export function telegramNotifier(cfg) {
   };
 }
 
-/** 0.29.11 (F93): заметка прогона о сне Mac; onBattery — питание на конце прогона (null — неизвестно). */
-export const sleepNote = (n, onBattery) => `Mac засыпал во время прогона (${n} раз${onBattery ? ', питание от аккумулятора' : ''})`;
+/** 0.29.11 (F93): заметка прогона о сне Mac; onBattery — питание на конце прогона (null — неизвестно); minutes (0.29.15) — сон по журналу системы. */
+export const sleepNote = (n, onBattery, minutes = 0) => `Mac засыпал во время прогона (${[minutes ? `проспал ${minutes} мин` : `${n} раз`, onBattery ? 'питание от аккумулятора' : ''].filter(Boolean).join(', ')})`;
+/** 0.29.15 (F97): приписка к итогу для владельца. */
+const sleptText = (record) => (record.slept || record.slept_minutes ? ` Mac засыпал во время прогона${record.slept_minutes ? ` (проспал ${record.slept_minutes} мин)` : ''} — подключите зарядку.` : '');
 const FINISH_ICON = { ok: '✅', quota: '⏸', timeout: '⏱' };
 const runWhen = (record) => { const start = new Date(record.started_at); return record.slot || `${pad2(start.getHours())}:${pad2(start.getMinutes())}`; };
 /**
@@ -242,9 +244,9 @@ export function finishText(cfg, record) {
   if (['network', 'error'].includes(record.status)) return alertText(cfg, record);
   const head = `${FINISH_ICON[record.status] || 'ℹ️'} mcfly ${cfg.project}: прогон ${runWhen(record)}`;
   const took = fmtDuration(record.duration_ms || 0);
-  if (record.status === 'ok') return `${head} прошёл успешно, ${took}.${record.slept ? ' Mac засыпал во время прогона — подключите зарядку.' : ''}`;
+  if (record.status === 'ok') return `${head} прошёл успешно, ${took}.${sleptText(record)}`;
   if (record.status === 'quota') return `${head} остановлен через ${took}: кончился лимит подписки. Команда продолжит с того же места, когда лимит обновится.`;
-  if (record.status === 'timeout' && record.slept) return `${head} остановлен через ${took}: ${record.note?.includes('аккумулятор') ? 'Mac работал от аккумулятора и засыпал' : 'Mac засыпал'} во время прогона — работа шла урывками и не уложилась в отведённое время. Подключите зарядку и не закрывайте крышку на ночь. Незаконченное подхватит следующий прогон.`;
+  if (record.status === 'timeout' && (record.slept || record.slept_minutes)) return `${head} остановлен через ${took}: ${record.note?.includes('аккумулятор') ? 'Mac работал от аккумулятора и засыпал' : 'Mac засыпал'} во время прогона — работа шла урывками и не уложилась в отведённое время. Подключите зарядку и не закрывайте крышку на ночь. Незаконченное подхватит следующий прогон.`;
   if (record.status === 'timeout') return `${head} остановлен через ${took}: не уложился в отведённое время. Незаконченное подхватит следующий прогон.`;
   return `${head} завершён: ${STATUS_RU[record.status] || record.status}, ${took}.`;
 }
@@ -333,9 +335,9 @@ export function alertText(cfg, record) {
   const when = `прогон ${runWhen(record)}`;
   if (record.status === 'network') {
     const vpn = (record.note || '').split('; ').filter((n) => n.startsWith('VPN «')).join('; ');
-    return `⚠️ mcfly ${cfg.project}: ${when} не состоялся — не было связи с Claude, ${record.attempts} попыт${record.attempts === 1 ? 'ка' : record.attempts < 5 ? 'ки' : 'ок'}.${vpn ? ` ${vpn}.` : ''} Проверьте VPN и интернет; следующий прогон — по расписанию.`;
+    return `⚠️ mcfly ${cfg.project}: ${when} не состоялся — не было связи с Claude, ${record.attempts} попыт${record.attempts === 1 ? 'ка' : record.attempts < 5 ? 'ки' : 'ок'}.${vpn ? ` ${vpn}.` : ''} ${sleptText(record)} Проверьте VPN и интернет; следующий прогон — по расписанию.`;
   }
-  return `⚠️ mcfly ${cfg.project}: ${when} сорвался из-за сбоя. Следующий прогон попробует снова; если сбой повторится, разберите его в сессии Claude — подробности сохранены в файлах прогона.`;
+  return `⚠️ mcfly ${cfg.project}: ${when} сорвался из-за сбоя. Следующий прогон попробует снова; если сбой повторится, разберите его в сессии Claude — подробности сохранены в файлах прогона.${sleptText(record)}`;
 }
 
 /** Ночь закончилась без ночной передачи (репортёр не написал, прогон пропущен) — собрать её по фактам. Ссылки — прогоны после дневной передачи. */
@@ -400,7 +402,9 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const deadline = new Date(now.getTime() + cfg.run.max_minutes * 60_000);
     const lastSlot = mode === 'night' && slot === [...cfg.schedule.slots].sort().at(-1); // последний по времени, а не по порядку в конфигурации
     const nightFile = lastSlot ? `mcfly/shifts/${shiftFileName('night', now)}` : '';
-    const nightHandoff = lastSlot ? `Это последний прогон ночи: репортёр также готовит текст ${nightFile}, а ты записываешь его в этот файл — передачу «ночь → день» по формату скилла mcfly-process (раздел «Передача смены»), со ссылками на прогоны ночи.` : '';
+    const nightHandoff = lastSlot ? `Это последний прогон ночи: репортёр также готовит текст ${nightFile}, а ты записываешь его в этот файл — передачу «ночь → день» по формату скилла mcfly-process (раздел «Передача смены»), со ссылками на прогоны ночи.`
+      // 0.29.18 (F100): без прямого запрета лид первого прогона писал передачу сам, с выдуманным временем в имени файла
+      : mode === 'night' && slot ? `Это не последний прогон ночи (последний — в ${[...cfg.schedule.slots].sort().at(-1)}): файл mcfly/shifts/…-night.md не пиши и репортёру не поручай — передачу «ночь → день» готовит последний прогон. Что важно следующему прогону, пиши в отчёт («План на следующий прогон»).` : '';
     // 0.16.0: сколько изменений берёт этот прогон — число из запуска (--changes, кнопка в боте), ночной или дневной предел
     const limit = maxChanges(cfg, mode, changes);
     // 0.26.15 (F73): отказы от сжатия — в mcfly/condense-declined.yaml до того, как лид удалит папку закрытого изменения
@@ -491,10 +495,13 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const dirty = dirtyFiles(projectDir, { exclude: STATE_PATHS }).filter((f) => !committedByRunner.has(f)).length;
     const unfinished = unfinishedWork(projectDir);
     // 0.29.11 (F93): Mac засыпал — причина в итоге, а не «не уложился»; питание смотрим на конце прогона
-    const sleptNote = slept ? sleepNote(slept, process.platform === 'darwin' ? readPower({ run: powerRun }).onBattery : null) : '';
+    // 0.29.15 (F97): сон между ответами Claude в поток не пишет — смотрим журнал системы (прогон короче минуты проспать нечего)
+    const sleptMinutes = process.platform === 'darwin' && (powerRun || Date.now() - started.getTime() >= 60_000)
+      ? Math.round(sleptBetween(started.getTime(), Date.now(), { run: powerRun }) / 60_000) : 0;
+    const sleptNote = slept || sleptMinutes ? sleepNote(slept, process.platform === 'darwin' ? readPower({ run: powerRun }).onBattery : null, sleptMinutes) : '';
     const record = {
       id, mode, slot, started_at: started.toISOString(), ended_at: new Date().toISOString(), status: parsed.status, attempts, duration_ms: Date.now() - started.getTime(), exit_code: result.exitCode,
-      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, ...(slept ? { slept } : {}), subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
+      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, ...(slept ? { slept } : {}), ...(sleptMinutes ? { slept_minutes: sleptMinutes } : {}), subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
       note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', sleptNote, shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}${deniedList.length ? ` (${deniedList.slice(0, 3).map((d) => `${d.role}: ${truncate(d.command, 60)}`).join(', ')})` : ''}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
         dirty ? `незакоммиченных файлов: ${dirty}` : '', unfinished.length ? `незакоммиченная работа в worktree: ${unfinished.map(describeWorktree).join(', ')}` : ''].filter(Boolean).join('; '),
     };

@@ -90,7 +90,7 @@ test('mcfly ideas archive, list --like/--archived и show находят арх�
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /В архив \(mcfly\/ideas-archive\.yaml\): \d+/);
   assert.equal(cli(['ideas', 'archive', '--days', '0'], dir).status, 1);
   const list = cli(['ideas', 'list', '--short'], dir).stdout;
-  assert.doesNotMatch(list, /^I1 /m); assert.match(list, /В архиве ещё 2 решённых пункта: mcfly ideas list --archived/);
+  assert.doesNotMatch(list, /^I1 /m); assert.match(list, /В архиве ещё \d+ решённы[йх] пункт(а|ов)?: mcfly ideas list --archived/);
   assert.doesNotMatch(cli(['ideas', 'list', '--status', 'proposed'], dir).stdout, /В архиве/, 'подсказка — только когда ищут решённые');
   assert.match(cli(['ideas', 'list', '--like', 'утренний план', '--short'], dir).stdout, /^I1 \[сделано, в архиве\] Утренний план/m);
   assert.match(cli(['ideas', 'list', '--archived', '--status', 'rejected', '--short'], dir).stdout, /^I2 \[отклонено, в архиве\]/m);

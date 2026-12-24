@@ -4,6 +4,7 @@ import { MCFLY_ROOT } from './prompt.js';
 import { paths } from './state.js';
 import { ensureDir, exists, readText, writeText, appendText } from './util.js';
 import { loadConfig } from './config.js';
+import { dirtyFiles } from './git.js';
 
 const MARK_START = '<!-- mcfly:start -->', MARK_END = '<!-- mcfly:end -->';
 
@@ -56,6 +57,19 @@ export function mainBranchIssue(projectDir) {
   return `В проекте нет ветки main — команда работает от неё. ${cur ? `Сейчас ветка «${cur}»: переименуйте её командой git branch -m ${cur} main` : 'Создайте её: git branch main'}`;
 }
 
+/**
+ * 0.29.19 (F101): команда, которая сохранит в git то, что поставил init, или '' — всё сохранено либо это не git.
+ * Без неё новые запреты в .claude/settings.json лежали незакоммиченными, и каждый прогон напоминал о «незакоммиченных файлах».
+ */
+export function commitHint(projectDir, created = []) {
+  const ours = new Set([...created, '.claude/settings.json', 'CLAUDE.md', '.gitignore'].map((f) => f.split(path.sep).join('/')));
+  const files = dirtyFiles(projectDir).filter((f) => ours.has(f));
+  if (!files.length) return '';
+  const q = (s) => (/^[\w./@+-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+  const list = files.map(q).join(' ');
+  return `git -C ${q(projectDir)} add ${list} && git -C ${q(projectDir)} commit -m "mcfly init" -- ${list}`;
+}
+
 export function init({ projectDir, name, withTracker = false, skipOpenspec = false, log = console.log }) {
   const p = paths(projectDir);
   const tpl = (f) => readText(path.join(MCFLY_ROOT, 'templates', f));
@@ -99,6 +113,8 @@ export function init({ projectDir, name, withTracker = false, skipOpenspec = fal
   // 0.11.0: процесс команды ждёт ветку main (ветки изменений создаются от неё) — `git init` мог создать master
   const branch = mainBranchIssue(projectDir);
   if (branch) log(`⚠ ${branch}`);
+  const commit = commitHint(projectDir, created);
+  if (commit) log(`Сохраните изменения init в git, когда прогон не идёт (в этих файлах могут быть и ваши правки — посмотрите git diff):\n  ${commit}`);
   // schedule install — сразу после привязки чата: без задания answers бот не отвечает на кнопки и сообщения
   log(!firstTime ? 'Дальше: mcfly doctor — проверить, что всё на месте' : 'Дальше: cp mcfly/.env.example mcfly/.env (впишите токен бота) → mcfly telegram pair → mcfly schedule install (без него бот не отвечает на кнопки) → mcfly doctor');
   return { created, openspec, branch };
