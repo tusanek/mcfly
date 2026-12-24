@@ -9,7 +9,7 @@ import { init } from '../src/init.js';
 import { paths } from '../src/state.js';
 import { listChanges, requestApproval, proposalSamples } from '../src/approvals.js';
 import { summaryKeyboard } from '../src/summary.js';
-import { sendSamples, ideasView, statsView, helpView } from '../src/overview.js';
+import { sendSamples, statsView, helpView } from '../src/overview.js';
 import { callbackText } from '../src/telegram.js';
 import { parseMessage, applyMessages } from '../src/answers.js';
 import { loadIdeas, saveIdeas, addIdea, transitionIdea } from '../src/ideas.js';
@@ -90,7 +90,7 @@ test('0.10.0: кнопка «Как будет выглядеть» под пл�
   addChange(dir, 'evening-talk', { proposal: PROPOSAL }); addChange(dir, 'plain-fix');
   for (const c of listChanges(p.openspecChanges)) requestApproval(c);
   const rows = summaryKeyboard(p, cfg).map((r) => r.map((b) => b.callback_data));
-  assert.deepEqual(rows, [['ap:evening-talk', 'rj:evening-talk'], ['sh:evening-talk'], ['ap:plain-fix', 'rj:plain-fix'], ['qu:1']]);
+  assert.deepEqual(rows, [['cd:o:-'], ['ap:evening-talk', 'rj:evening-talk'], ['sh:evening-talk'], ['ap:plain-fix', 'rj:plain-fix'], ['qu:1']]);
   const show = summaryKeyboard(p, cfg).flat().find((b) => b.callback_data === 'sh:evening-talk');
   assert.equal(show.text, '👀 Как будет выглядеть: план 1', 'та же подпись, что на кнопке одобрения');
   assert.equal(callbackText('sh:evening-talk'), 'образец evening-talk');
@@ -136,7 +136,6 @@ test('0.10.0: «неудобно: …» — пункт сразу взят, по
   assert.match(fs.readFileSync(p.answers, 'utf8'), /— неудобно I2\nслишком длинный план/);
   const ctx = buildContext(p, cfg);
   assert.match(ctx, /Взятые владельцем — спланируй по порядку: I2 «слишком длинный план», I1 «Поиск по заметкам» \(I2 — жалобы «неудобно», планируй и делай их первыми\)/);
-  assert.match(ideasView(p, cfg).join('\n'), /😖 I2 — неудобно, команда займётся первым делом: слишком длинный план\n⏳ I1 — ждёт прогона: Поиск по заметкам|⏳ I1 — ждёт прогона: Поиск по заметкам\n😖 I2 — неудобно/);
   assert.match(helpView(p, cfg).join('\n'), /😖 «неудобно: текст»/);
 });
 

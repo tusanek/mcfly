@@ -1,12 +1,12 @@
-import { appendText, fmtLocal } from './util.js';
+import { appendText, fmtLocal, fmtDay, dayOf, localDateKey } from './util.js';
 import { loadQuestions, saveQuestions, answerQuestion } from './questions.js';
-import { listChanges, setApproval, moveFirst, closeChange } from './approvals.js';
+import { listChanges, setApproval, moveFirst, closeChange, snoozeChange, remarkChange } from './approvals.js';
 import { viewOf } from './overview.js';
 import { commandText } from './util.js';
 import { parseActionText } from './action-config.js';
-import { loadIdeas, saveIdeas, addIdea, transitionIdea, findIdea, markFirst, closeIdea, isArchived, unholdIdea } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, transitionIdea, findIdea, markFirst, closeIdea, isArchived, unholdIdea, snoozeIdea, askMockup, remarkIdea } from './ideas.js';
 import path from 'node:path';
-import { loadFindings, saveFindings, addFinding, decideFinding, newFindings } from './findings.js';
+import { loadFindings, saveFindings, addFinding, decideFinding, newFindings, remarkFinding } from './findings.js';
 import { parseReminder, addReminder, cancelReminder, snoozeReminder, whenText } from './reminders.js';
 import { dwellerRequest } from './dweller.js';
 
@@ -17,6 +17,10 @@ export function parseMessage(text) {
   // Список предложений (0.7.0): «берём I7», «не сейчас I7 причина» — кнопки ib:/ix: под «💡 Предложения».
   if ((m = /^(?:берём|берем|беру)\s+(I\d+)\s*$/i.exec(t))) return { type: 'take', id: m[1].toUpperCase() };
   if ((m = /^не\s+сейчас\s+(I\d+)\s*([\s\S]*)$/i.exec(t))) return { type: 'defer', id: m[1].toUpperCase(), note: m[2].trim() };
+  // 0.30.0, кнопки карточек: «не нужно I7» — отклонить насовсем, «отложить I7 на неделю» (пункт или план), «макет I7»
+  if ((m = /^не\s+нужно\s+(I\d+)\s*([\s\S]*)$/i.exec(t))) return { type: 'drop', id: m[1].toUpperCase(), note: m[2].trim() };
+  if ((m = /^отложить\s+([\w.-]+)\s+на\s+(неделю|месяц)\s*$/i.exec(t))) return { type: 'snooze', target: m[1], days: /^нед/i.test(m[2]) ? 7 : 30, text: t };
+  if ((m = /^макет\s+(I\d+)\s*$/i.exec(t))) return { type: 'mockup', id: m[1].toUpperCase() };
   // «⬆ Вперёд» (0.16.0): «вперёд I7» или «вперёд имя-изменения» — первым в очереди; кнопка up:
   if ((m = /^впер[её]д\s+([\w.-]+)\s*$/i.exec(t))) return { type: 'first', target: m[1] };
   // 0.17.0: «закрыть I7» / «закрыть имя» — закрыть без работы (кнопка cl:); «вернуть имя» — отменить сделанное без одобрения (кнопка rv:).
@@ -74,7 +78,7 @@ export function withReplyQuestion(parsed, replyTo, qdata) {
 const ALREADY = {
   planned: (take) => (take ? 'уже спланирован — план ждёт решения в «Статусе»' : 'уже спланирован — «⏸ Не сейчас» под планом в «Статусе»'),
   discuss: () => 'уже отложен — обсудим в сессии',
-  rejected: () => 'уже отклонён в сессии',
+  rejected: () => 'уже отклонён',
   done: () => 'уже сделан',
 };
 /** Ответ свайпом на сообщение с ровно одним отложенным пунктом (Iн) — причина «не сейчас» для него. */
@@ -94,7 +98,8 @@ export function applyMessages(p, messages, { now = new Date(), by = 'human', onR
   const idata = loadIdeas(p); let ideasDirty = false;
   const broken = `⚠️ ${idata.error} — список предложений не изменён`;
   for (const msg of messages) {
-    const parsed = withReplyIdea(withReplyQuestion(parseMessage(msg.text), msg.replyTo, qdata), msg.replyTo, idata);
+    // 0.30.0: ответ на карточку (msg.cardKey — что в ней показано) — замечание к пункту; команды («статус») остаются командами
+    const parsed = msg.cardKey && parseMessage(msg.text).type === 'note' ? { type: 'remark', key: msg.cardKey, text: String(msg.text).trim() } : withReplyIdea(withReplyQuestion(parseMessage(msg.text), msg.replyTo, qdata), msg.replyTo, idata);
     switch (parsed.type) {
       case 'take': case 'defer': {
         if (idata.error) { acks.push(broken); break; }
@@ -115,6 +120,56 @@ export function applyMessages(p, messages, { now = new Date(), by = 'human', onR
         ideasDirty = true;
         appendText(p.answers, `\n## ${stamp} — ${take ? 'взято' : 'не сейчас'} ${idea.id}\n${take ? idea.title : (parsed.note || '(без причины)')}\n`);
         acks.push(take ? `✅ ${idea.id} взято — план пришлёт ближайший прогон` : `⏸ ${idea.id} отложено — обсудим в сессии`);
+        break;
+      }
+      case 'drop': {
+        // 0.30.0: «❌ Не нужно» — отказ насовсем; команда такое без новых доводов не заводит
+        if (idata.error) { acks.push(broken); break; }
+        const { idea, error } = transitionIdea(idata, parsed.id, 'rejected', { actor: 'bot', note: parsed.note || 'владелец: не нужно', now });
+        if (!idea) { acks.push(`⚠️ ${parsed.id}: такого предложения нет`); break; }
+        if (error) { acks.push(`ℹ️ ${idea.id}: ${error}${['taken', 'planned', 'discuss'].includes(idea.status) ? ` — закрыть: «закрыть ${idea.id}»` : ''}`); break; }
+        ideasDirty = true;
+        appendText(p.answers, `\n## ${stamp} — не нужно ${idea.id}\n${idea.title}${parsed.note ? `\n${parsed.note}` : ''}\n`);
+        acks.push(`❌ ${idea.id} отклонено — больше не предложу`);
+        break;
+      }
+      case 'snooze': {
+        const until = (s) => fmtDay(dayOf(s));
+        if (/^I\d+$/i.test(parsed.target)) {
+          if (idata.error) { acks.push(broken); break; }
+          const { idea, error } = snoozeIdea(idata, parsed.target, parsed.days, now);
+          if (!idea || error) { acks.push(`${idea ? 'ℹ️' : '⚠️'} ${parsed.target.toUpperCase()}: ${error}`); break; }
+          ideasDirty = true; acks.push(`⏰ ${idea.id} отложено до ${until(idea.snooze_until)} — вернётся само`); break;
+        }
+        const c = changes.find((x) => x.name === parsed.target);
+        if (!c) { appendText(p.answers, `\n## ${stamp} — заметка\n${parsed.text}\n`); acks.push('📝 Записал как заметку для команды'); break; }
+        if (c.mcfly.approval !== 'pending') { acks.push(`ℹ️ ${c.name}: отложить можно план, который ждёт одобрения`); break; }
+        snoozeChange(c, localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + parsed.days)));
+        appendText(p.answers, `\n## ${stamp} — план ${c.name} отложен до ${until(c.mcfly.snooze_until)}\n`);
+        acks.push(`⏰ План ${c.mcfly.idea || c.name} отложен до ${until(c.mcfly.snooze_until)} — вернётся сам`);
+        break;
+      }
+      case 'mockup': {
+        if (idata.error) { acks.push(broken); break; }
+        const { idea, error } = askMockup(idata, parsed.id, now);
+        if (!idea || error) { acks.push(`${idea ? 'ℹ️' : '⚠️'} ${parsed.id}: ${error}`); break; }
+        ideasDirty = true; acks.push(`🎨 ${idea.id}: макет нарисует ближайший прогон — карточка вернётся с картинкой`);
+        break;
+      }
+      case 'remark': {
+        if (/^F\d+$/.test(parsed.key)) {
+          const fdata = loadFindings(p); const item = fdata.error ? null : remarkFinding(fdata, parsed.key, parsed.text);
+          if (item) { saveFindings(p, fdata); acks.push(`✏️ ${item.id}: замечание добавил к находке`); break; }
+        }
+        const idea = /^I\d+$/.test(parsed.key) && !idata.error ? findIdea(idata, parsed.key) : null;
+        const c = idea ? null : changes.find((x) => x.name === parsed.key && x.mcfly.approval === 'pending');
+        appendText(p.answers, `\n## ${stamp} — замечание владельца к ${idea ? idea.id : c ? `плану ${c.name}` : `«${parsed.key}»`}\n${parsed.text}\n`);
+        if (idea) {
+          remarkIdea(idata, idea.id, parsed.text); ideasDirty = true;
+          acks.push(idea.status === 'proposed' ? `✏️ ${idea.id}: записал — ближайший прогон перепишет пункт, и карточка вернётся` : `✏️ ${idea.id}: записал — команда учтёт это в работе`); break;
+        }
+        if (c) { remarkChange(c, parsed.text); acks.push(`✏️ План ${c.mcfly.idea || c.name}: записал — команда поправит план и покажет снова; сам он не одобрится`); break; }
+        acks.push('📝 Записал как заметку для команды');
         break;
       }
       case 'dweller': {

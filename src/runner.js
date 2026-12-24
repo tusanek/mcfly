@@ -23,7 +23,6 @@ import { ideasBrief, loadIdeas, saveIdeas, syncDoneIdeas, archiveIdeas, openIdea
 import { enqueueNotice } from './notices.js';
 import { tickGoals } from './goals.js';
 import { pendingFindings } from './findings.js';
-import { ideasView, ideasKeyboard } from './overview.js';
 import { dirtyFiles, teamWorktrees, branchProgress, changedTrackedFiles } from './git.js';
 import { standStopAll } from './stand.js';
 import { emulatorStopAll, findSdk } from './emulator.js';
@@ -159,9 +158,9 @@ export function freshIdeasMessages(p, cfg, since) {
     const changes = listChanges(p.openspecChanges);
     if (approvedWithWork(changes).length || pendingApprovals(changes).length) return [];
     if (!openIdeas(loadIdeas(p), cfg).some((x) => new Date(x.created_at) >= since)) return [];
-    const parts = ideasView(p, cfg).map((text) => ({ text, keyboard: null }));
-    const rows = ideasKeyboard(p, cfg);
-    return rows.length ? [...parts, { text: 'Выберите, что команде взять в работу:', keyboard: rows }] : parts;
+    // 0.30.0: не списком — одной строкой с кнопкой, дальше карточки по одной
+    const fresh = openIdeas(loadIdeas(p), cfg).filter((x) => new Date(x.created_at) >= since).length;
+    return [{ text: `💡 <b>Команде нужна работа</b>\nНовых предложений: ${fresh}, всего ждут решения: ${brief.proposed}. Покажу по одному, самое важное первым.`, keyboard: [[{ text: '💡 Разобрать по одному', callback_data: 'cd:o:-' }]] }];
   } catch { return []; } // список — не повод терять конец прогона
 }
 

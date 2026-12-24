@@ -7,7 +7,8 @@ import { paths } from '../src/state.js';
 import { loadIdeas, saveIdeas, addIdea, transitionIdea, holdIdea, unholdIdea, closeIdea, takenInOrder, ideasBrief } from '../src/ideas.js';
 import { buildContext } from '../src/context.js';
 import { summaryData, summaryKeyboard } from '../src/summary.js';
-import { statusView, ideasView } from '../src/overview.js';
+import { statusView } from '../src/overview.js';
+import { renderCard } from '../src/cards.js';
 import { applyMessages } from '../src/answers.js';
 import { callbackText } from '../src/telegram.js';
 import { MCFLY_ROOT } from '../src/prompt.js';
@@ -57,7 +58,8 @@ test('сводка, «Статус» и «Предложения»: пункт �
   const rows = summaryKeyboard(p, cfg);
   assert.deepEqual(rows.find((r) => r[0].callback_data === 'ib:I1'), [{ text: '✅ Всё равно делать I1', callback_data: 'ib:I1' }, { text: '🗑 Закрыть I1 без работы', callback_data: 'cl:I1' }]);
   assert.match(statusView(p, cfg).join('\n'), /↩ Команда вернула вам пункты \(1\)[\s\S]*<b>I1<\/b>.*проблемы нет/);
-  assert.match(ideasView(p, cfg).join('\n'), /↩ I1 — команда вернула вам: проблемы нет/);
+  const card = renderCard(p, cfg, { key: 'I1' }); assert.match(card.plain, /Команда вернула пункт вам:<\/b> проблемы нет/);
+  assert.deepEqual(card.keyboard[0].map((b) => b.callback_data), ['cd:t:I1', 'cd:x:I1']);
 });
 
 test('кнопки: «всё равно делать» снимает возврат, «закрыть» закрывает пункт', () => {

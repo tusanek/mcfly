@@ -47,7 +47,7 @@ test('0.5.8: итог прогона — сделано, нужно от вас,
   assert.match(m.text, /Нужно от вас:\n• сверить Q2 с фронтом orbita/);
   assert.doesNotMatch(m.text, /одобрить add-y/, 'одобрение — кнопкой, не пунктом');
   assert.match(m.text, /Дальше: работы нет — одобрите «Зачем: тест»/); assert.doesNotMatch(m.text, /add-y/, '0.9.0: служебное имя — только на кнопке');
-  assert.deepEqual(m.keyboard.map((row) => row.map((b) => b.callback_data)), [['ap:add-y', 'rj:add-y']]);
+  assert.deepEqual(m.keyboard.map((row) => row.map((b) => b.callback_data)), [['cd:o:-'], ['ap:add-y', 'rj:add-y']]);
 });
 test('0.5.8: итог прогона без отчёта и длинный отчёт — без пустых разделов, лишнее урезано со ссылкой', () => {
   const dir = bareProject(); const p = paths(dir);
@@ -72,10 +72,10 @@ test('0.5.8: итог не ушёл в Telegram — в очереди с кно�
   const r = await run({ projectDir: dir, mode: 'day', log: (s) => logs.push(s), sleep: async () => {}, notify: async () => { throw new Error('fetch failed'); } });
   assert.equal(r.status, 'ok'); assert.ok(logs.some((s) => /поставлено в очередь/.test(s)));
   const queued = fs.readFileSync(noticesPath(p), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(queued.length, 1); assert.match(queued[0].text, /прошёл успешно/); assert.equal(queued[0].keyboard[0][0].callback_data, 'ap:add-y');
+  assert.equal(queued.length, 1); assert.match(queued[0].text, /прошёл успешно/); assert.equal(queued[0].keyboard[1][0].callback_data, 'ap:add-y');
   const sent = [];
   assert.equal(await flushNotices(p, async (t, kb) => { sent.push({ t, kb }); }), 1);
-  assert.match(sent[0].t, /^🕓 Не дошло вовремя \(\d\d\.\d\d \d\d:\d\d\):\n✅ mcfly demo/); assert.equal(sent[0].kb[0][0].callback_data, 'ap:add-y');
+  assert.match(sent[0].t, /^🕓 Не дошло вовремя \(\d\d\.\d\d \d\d:\d\d\):\n✅ mcfly demo/); assert.equal(sent[0].kb[1][0].callback_data, 'ap:add-y');
   assert.equal(fs.existsSync(noticesPath(p)), false); assert.equal(await flushNotices(p, async () => {}), 0, 'очередь пуста');
 });
 test('0.5.8: очередь — сбой отправки оставляет хвост по порядку, устаревшее выбрасывается', async () => {
@@ -140,7 +140,7 @@ test('0.5.8: «запусти» без работы, когда изменени
   await pullAnswers({ projectDir: dir, cfg: tgCfg, p, telegram: tg, log: () => {}, startRun: (d) => started.push(d) });
   assert.deepEqual(started, []);
   assert.match(tg.sent[0].text, /⏸ Прогон не запущен: работы нет, ждёт одобрения add-y/);
-  assert.deepEqual(tg.sent[0].keyboard.map((row) => row[0].callback_data), ['ap:add-y']);
+  assert.deepEqual(tg.sent[0].keyboard.map((row) => row[0].callback_data), ['cd:o:-', 'ap:add-y']);
   const tg2 = fakeTg([msg(2, 'запусти всё равно')]);
   await pullAnswers({ projectDir: dir, cfg: tgCfg, p, telegram: tg2, log: () => {}, startRun: (d) => started.push(d) });
   assert.deepEqual(started, [dir]); assert.match(tg2.sent[0].text, /▶️ Запускаю/);
@@ -215,7 +215,7 @@ test('0.5.9: итог прогона — текст вопросов с отве
   assert.match(m.text, /📋 Одобрить план: ORB-405 теряет факты: лимит целей 15\. \(авто-одобрение \d\d\.\d\d \d\d:\d\d\)/);
   assert.match(m.text, /Кнопки ниже; свой ответ — текстом/);
   assert.ok(m.text.indexOf('Решить:') < m.text.indexOf('Дальше:'));
-  assert.deepEqual(m.keyboard.map((row) => row[0].callback_data), ['qd:Q1', 'ap:add-y']);
+  assert.deepEqual(m.keyboard.map((row) => row[0].callback_data), ['qd:Q1', 'cd:o:-', 'ap:add-y']);
   fs.mkdirSync(path.join(p.runs, 'r1'), { recursive: true });
   fs.writeFileSync(path.join(p.runs, 'r1', 'summary.md'), `# Прогон\n## Простыми словами\nЧто сделано: ${'ш'.repeat(1400)}\n`);
   const big = loadQuestions(p);

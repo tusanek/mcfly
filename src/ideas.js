@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import { readText, writeText, exists } from './util.js';
+import { readText, writeText, exists, localDateKey, dayOf } from './util.js';
 
 /**
  * Список предложений (0.7.0): кандидаты владельца и идеи команды в mcfly/ideas.yaml.
- * Пункт без «Берём» сам ничего не запускает; окончательный отказ — только в сессии владельца.
+ * Пункт без «Берём» сам ничего не запускает; отказывает только владелец — в сессии или кнопкой «Не нужно» (0.30.0).
  */
 export const IDEA_SOURCES = ['owner-backlog', 'owner-note', 'team', 'research'];
 export const IDEA_SIZES = ['S', 'M', 'L'];
@@ -28,7 +28,8 @@ export const ideaStatusHint = () => `${Object.entries(IDEA_STATUS_RU).map(([k, v
 export const isHeldWord = (word) => ['held', 'возвращено', 'возвращен', 'возвращено владельцу'].includes(String(word || '').trim().toLowerCase().replace(/ё/g, 'е'));
 /** Кто какие переходы делает: бот — взять или отложить на обсуждение; команда — спланировать и закрыть; сессия — вернуть, взять, отказать. */
 const ALLOWED = {
-  bot: { proposed: ['taken', 'discuss'], taken: ['discuss'], planned: ['discuss'] },
+  bot: { proposed: ['taken', 'discuss', 'rejected'], // 0.30.0: «❌ Не нужно» — отказ насовсем из бота, решение владельца
+    taken: ['discuss'], planned: ['discuss'] },
   team: { taken: ['planned'], planned: ['done'] },
   // владелец в сессии может и отметить пункт сделанным (0.15.5): работа бывает сделана без привязки к изменению
   session: Object.fromEntries(Object.keys(IDEA_STATUS_RU).map((s) => [s, ['proposed', 'taken', 'rejected', 'done']])),
@@ -87,8 +88,12 @@ export const isArchivedIdea = (data, id) => !findIdea(data, id) && !!(data.archi
  */
 export const pausedTopics = (cfg) => (cfg?.ideas?.paused && typeof cfg.ideas.paused === 'object' && !Array.isArray(cfg.ideas.paused) ? cfg.ideas.paused : {});
 export const isPaused = (x, cfg) => x.status === 'proposed' && !!x.paused && Object.hasOwn(pausedTopics(cfg), x.paused);
-/** Пункты «в списке», которые видит владелец: без тем на паузе. */
-export const openIdeas = (data, cfg) => data.ideas.filter((x) => x.status === 'proposed' && !isPaused(x, cfg));
+/** 0.30.0: «⏰ Отложить» — пункт «в списке» скрыт до даты snooze_until и потом возвращается сам. */
+export const isSnoozed = (x, now = new Date()) => x.status === 'proposed' && !!dayOf(x.snooze_until) && now < dayOf(x.snooze_until);
+/** Пункт «в списке», которого владелец сейчас не видит: тема на паузе или отложен до даты. */
+export const isHidden = (x, cfg, now = new Date()) => isPaused(x, cfg) || isSnoozed(x, now);
+/** Пункты «в списке», которые видит владелец: без тем на паузе и отложенных до даты. */
+export const openIdeas = (data, cfg, now = new Date()) => data.ideas.filter((x) => x.status === 'proposed' && !isHidden(x, cfg, now));
 /** Поставить пункты «в списке» на паузу темы topic (ключ из ideas.paused): { done: [пункт], error }; ошибка в одном — не меняется ничего. */
 export function pauseIdeas(data, cfg, topic, ids) {
   if (!Object.hasOwn(pausedTopics(cfg), topic)) return { done: [], error: `темы «${topic}» нет в ideas.paused (mcfly/config.yaml)${Object.keys(pausedTopics(cfg)).length ? `; есть: ${Object.keys(pausedTopics(cfg)).join(', ')}` : ''}` };
@@ -197,7 +202,7 @@ export function likeShown(scored, query = '') {
   const shown = pool.slice(0, LIKE_SHOW).map(([x]) => x);
   return { shown, hidden: scored.length - shown.length };
 }
-const SHOW_LABELS = { paused: 'На паузе (тема)', benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
+const SHOW_LABELS = { card: 'Карточка', priority: 'Важность', effect: 'Заметность', images: 'Картинки', remark: 'Замечание владельца', mockup_at: 'Владелец просит макет', snooze_until: 'Отложено до', paused: 'На паузе (тема)', benefit: 'Что даст', how: 'Как', source: 'Источник', ref: 'Ссылка', size: 'Размер', needs_owner: 'От владельца', change: 'Изменение', reject_note: 'Причина отказа', discuss_note: 'На обсуждении', new_arguments: 'Новые доводы', differs: 'Чем отличается', created_at: 'Заведено', decided_at: 'Решение', run_id: 'Прогон' };
 /** 0.26.6 (F72): все поля одного пункта для `ideas show` — роли читали ideas.yaml руками. Пустые поля не выводятся. */
 export function formatIdea(x) {
   const st = x.status === 'taken' && x.held_at ? 'взято, возвращено владельцу' : IDEA_STATUS_RU[x.status] || x.status;
@@ -244,7 +249,8 @@ export function addIdea(data, { title, benefit, how = '', source, ref = '', size
 export function editIdea(data, id, fields, { runId = '', now = new Date() } = {}) {
   const idea = findIdea(data, id);
   if (!idea) return { error: isArchivedIdea(data, id) ? 'пункт в архиве — решённое не правится' : 'такого предложения нет' };
-  if (runId && (idea.run_id !== runId || idea.status !== 'proposed')) return { error: 'в прогоне правится только пункт «в списке», заведённый в этом же прогоне; неточность в другом пункте — в отчёт' };
+  // 0.30.0: и пункт с замечанием владельца — он сам просил переписать
+  if (runId && ((idea.run_id !== runId && !idea.remark_new) || idea.status !== 'proposed')) return { error: 'в прогоне правится только пункт «в списке», заведённый в этом же прогоне; неточность в другом пункте — в отчёт' };
   if (['done', 'rejected'].includes(idea.status)) return { error: `пункт решён («${IDEA_STATUS_RU[idea.status]}») — решённое не правится` };
   const map = { title: 'title', benefit: 'benefit', how: 'how', size: 'size', needsOwner: 'needs_owner' };
   const changed = [];
@@ -269,7 +275,7 @@ export function transitionIdea(data, id, to, { actor, note = '', change = '', no
   if (!(ALLOWED[actor]?.[idea.status] || []).includes(to)) return { idea, error: `нельзя: ${IDEA_STATUS_RU[idea.status] || idea.status} → ${IDEA_STATUS_RU[to] || to}` };
   if (to === 'planned' && !/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   Object.assign(idea, { status: to, decided_at: now.toISOString() }); clearHold(idea);
-  delete idea.paused; // 0.28.0: решённый пункт уже не на паузе
+  delete idea.paused; delete idea.snooze_until; delete idea.mockup_at; // 0.28.0: решённый пункт уже не на паузе; 0.30.0: и не отложен
   if (to === 'planned') idea.change = change;
   if (to === 'discuss' && note) idea.discuss_note = note;
   if (to === 'rejected' && note) idea.reject_note = note;
@@ -278,15 +284,68 @@ export function transitionIdea(data, id, to, { actor, note = '', change = '', no
 
 const OWNER = new Set(['owner-backlog', 'owner-note']);
 const rank = (x) => [OWNER.has(x.source) ? 0 : 1, x.needs_owner ? 1 : 0, IDEA_SIZES.indexOf(x.size), Number(String(x.id).slice(1)) || 0];
-const byRank = (a, b) => { const ra = rank(a); const rb = rank(b); for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i]; return 0; };
-/** Что показать на экране «Предложения»: взятые и спланированные, лучшие show из списка, остаток и число отложенных. */
-export function visibleIdeas(data, show, cfg = null) {
-  const proposed = openIdeas(data, cfg).sort(byRank); // 0.28.0: темы на паузе не показываются
-  return {
-    active: data.ideas.filter((x) => x.status === 'taken' || x.status === 'planned'), // возвращённые владельцу (held_at) — тоже, со своей строкой
-    proposed: proposed.slice(0, show), more: Math.max(0, proposed.length - show),
-    discuss: data.ideas.filter((x) => x.status === 'discuss').length,
-  };
+/** 0.30.0: важность пункта (1 — выше всех) и насколько он заметен пользователю; ставит команда в `mcfly ideas card`. */
+export const PRIORITY_RU = { 1: '🔴 поломка', 2: '🟠 важно: ведёт к ближайшей вехе', 3: '🟡 полезно', 4: '⚪ когда-нибудь' };
+export const EFFECT_RU = { daily: '👁 заметно каждый день', sometimes: '👁 заметно иногда', none: '🔧 снаружи не видно' };
+const EFFECTS = Object.keys(EFFECT_RU);
+/** Ждёт команду: владелец оставил замечание или попросил макет — такие карточки в конце предложений, пока команда не ответит. */
+export const waitsTeam = (x) => !!(x.remark_new || x.mockup_at);
+// Без оценки — между «полезно» и «когда-нибудь», по заметности — как «иногда»
+const cardRank = (x) => [waitsTeam(x) ? 1 : 0, PRIORITY_RU[x.priority] ? x.priority : 3.5, EFFECT_RU[x.effect] ? EFFECTS.indexOf(x.effect) : 1, ...rank(x)];
+const compare = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+/** Предложения в порядке показа владельцу (0.30.0): по важности, при равной — по заметности, дальше как раньше (сначала ваши, потом мелкие). */
+export const cardOrder = (data, cfg, now = new Date()) => openIdeas(data, cfg, now).sort((a, b) => compare(cardRank(a), cardRank(b)));
+const CARD_TEXT = { title: 'title', now: 'now', after: 'after', why: 'why' };
+/**
+ * Карточка пункта для владельца (0.30.0, `mcfly ideas card`): заголовок простыми словами, «сейчас», «будет», «почему важно», важность,
+ * заметность и картинки. Готовит команда для любого пункта «в списке»; само предложение (title, benefit, how) не меняется.
+ * Первый раз нужны все поля, потом — только изменённые. Новый текст снимает замечание владельца, новые картинки — просьбу о макете.
+ */
+export function setCard(data, id, fields, now = new Date()) {
+  const idea = findIdea(data, id);
+  if (!idea) return { error: isArchivedIdea(data, id) ? 'пункт в архиве — карточка не нужна' : 'такого предложения нет' };
+  if (idea.status !== 'proposed') return { error: `карточка нужна пункту «в списке» (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
+  const card = { ...idea.card }; let text = false;
+  for (const k of Object.keys(CARD_TEXT)) {
+    if (fields[k] == null) continue;
+    const v = String(fields[k]).trim(); if (!v) return { error: `пустое поле --${k}` };
+    card[k] = v; text = true;
+  }
+  const missing = Object.keys(CARD_TEXT).filter((k) => !card[k]).map((k) => `--${k}`);
+  const priority = fields.priority == null ? idea.priority : Number(fields.priority);
+  const effect = fields.effect == null ? idea.effect : String(fields.effect);
+  if (priority == null) missing.push('--priority'); else if (!PRIORITY_RU[priority]) return { error: '--priority: 1 — поломка, 2 — нужно для ближайшей вехи, 3 — полезно, 4 — когда-нибудь' };
+  if (effect == null) missing.push('--effect'); else if (!EFFECT_RU[effect]) return { error: '--effect: daily — заметно каждый день, sometimes — иногда, none — снаружи не видно' };
+  if (missing.length) return { error: `карточке не хватает: ${missing.join(', ')}` };
+  Object.assign(idea, { card, priority, effect, card_at: now.toISOString() });
+  if (text) delete idea.remark_new;
+  if (fields.images?.length) { idea.images = fields.images; delete idea.mockup_at; }
+  return { idea };
+}
+/** «⏰ Отложить» (0.30.0): пункт «в списке» скрыт на days дней и вернётся сам. */
+export function snoozeIdea(data, id, days, now = new Date()) {
+  const idea = findIdea(data, id);
+  if (!idea) return { idea: null, error: 'такого предложения нет' };
+  if (idea.status !== 'proposed') return { idea, error: `отложить можно пункт «в списке» (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
+  idea.snooze_until = localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
+  return { idea, error: null };
+}
+/** «🎨 Нужен макет» (0.30.0): ближайший прогон нарисует картинку к карточке. */
+export function askMockup(data, id, now = new Date()) {
+  const idea = findIdea(data, id);
+  if (!idea) return { idea: null, error: 'такого предложения нет' };
+  if (idea.status !== 'proposed') return { idea, error: `макет рисуют пункту «в списке» (сейчас: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
+  if (idea.mockup_at) return { idea, error: 'макет уже заказан — нарисует ближайший прогон' };
+  idea.mockup_at = now.toISOString();
+  return { idea, error: null };
+}
+/** Замечание владельца ответом на карточку (0.30.0): команда перепишет пункт (`mcfly ideas card`) и карточка вернётся. */
+export function remarkIdea(data, id, text) {
+  const idea = findIdea(data, id);
+  if (!idea) return { idea: null, error: 'такого предложения нет' };
+  idea.remark = [idea.remark_new && idea.remark, String(text).trim()].filter(Boolean).join('\n');
+  if (idea.status === 'proposed') idea.remark_new = true;
+  return { idea, error: null };
 }
 /**
  * Взятые пункты в порядке планирования (0.16.0): сначала поднятые владельцем «⬆ Вперёд» (позже поднятый — раньше),
@@ -380,7 +439,7 @@ export function unholdIdea(data, id) {
 export function ideasBrief(p, cfg) {
   if (!cfg.ideas?.enabled) return null;
   const data = loadIdeas(p); if (data.error) return null;
-  const proposed = openIdeas(data, cfg); // 0.28.0: без тем на паузе
+  const proposed = openIdeas(data, cfg); // 0.28.0: без тем на паузе; 0.30.0: и без отложенных до даты
   // 0.24.0: возвращённые владельцу (held) — не работа команды: следующий прогон ради них не запускается
   const taken = data.ideas.filter((x) => x.status === 'taken');
   return { taken: taken.filter((x) => !x.held_at).map((x) => x.id), held: taken.filter((x) => x.held_at).map((x) => x.id), proposed: proposed.length, owner: proposed.filter((x) => OWNER.has(x.source)).length };
