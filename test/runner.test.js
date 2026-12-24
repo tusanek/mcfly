@@ -476,6 +476,23 @@ test('0.29.11 (F93): Mac уснул посреди ответа — счёт в 
   assert.match(finishText({ project: 'demo' }, rec), /прошёл успешно, .*\. Mac засыпал во время прогона — подключите зарядку\.$/);
 });
 
+test('0.29.15 (F97): Mac спал между ответами Claude — минуты сна из журнала системы в result.json и в итоге', { skip: process.platform !== 'darwin' }, async () => {
+  const dir = bareProject(); const p = paths(dir);
+  let from = 0;
+  const stamp = (ms) => `${new Date(ms).toISOString().slice(0, 19).replace('T', ' ')} +0000`;
+  // Сон начался до старта, проснулся «через 10 минут»: внутри секундного прогона — 0; журнал с таким сном заметки не даёт
+  const powerRun = (bin, args) => (args[1] === 'log' ? `${stamp(from - 600_000)} Sleep  \tEntering Sleep state\n${stamp(from - 1000)} Wake  \tWake from Deep Idle\n` : "Now drawing from 'Battery Power'\n");
+  fakeClaude(dir, { lines: [resultEvent()] }); from = Date.now();
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async () => {}, powerRun });
+  const rec = readRecord(p, r.id);
+  assert.equal(rec.slept_minutes, undefined); assert.doesNotMatch(rec.note, /засыпал/);
+  const cfg = { project: 'demo' }; const base = { slot: '05:00', duration_ms: 66 * 60_000, started_at: new Date().toISOString(), slept_minutes: 64, attempts: 1 };
+  assert.equal(sleepNote(0, true, 64), 'Mac засыпал во время прогона (проспал 64 мин, питание от аккумулятора)');
+  assert.match(finishText(cfg, { ...base, status: 'ok' }), /прошёл успешно, .*\. Mac засыпал во время прогона \(проспал 64 мин\) — подключите зарядку\.$/);
+  assert.match(finishText(cfg, { ...base, status: 'timeout', note: sleepNote(0, true, 64) }), /Mac работал от аккумулятора и засыпал/);
+  assert.match(finishText(cfg, { ...base, status: 'network' }), /не было связи с Claude.*проспал 64 мин/);
+});
+
 test('0.29.11 (F93): итог прогона, вставшего по времени из-за сна Mac', () => {
   const base = { status: 'timeout', slot: '02:00', duration_ms: 3 * 3600_000, started_at: new Date().toISOString() };
   const cfg = { project: 'demo' };

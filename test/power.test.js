@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePmsetCustom, parseOnBattery, parseLidClosed, readPower, powerChecks } from '../src/power.js';
+import { parseSleepLog, parsePmsetCustom, parseOnBattery, parseLidClosed, readPower, powerChecks } from '../src/power.js';
 import { doctor } from '../src/doctor.js';
 import { bareProject } from './helpers.js';
 
@@ -66,4 +66,22 @@ test('doctor показывает проверки питания', () => {
   assert.ok(checks.some((c) => !c.ok && /засыпает от сети/.test(c.label)));
   assert.ok(checks.some((c) => !c.ok && /от аккумулятора/.test(c.label)));
   assert.ok(!checks.some((c) => /крышка/.test(c.label)));
+});
+
+const SLEEP_LOG = [
+  '2026-12-24 05:00:00 +0300 Sleep               \tEntering Sleep state due to \'Clamshell Sleep\':TCPKeepAlive=active Using Batt (Charge:100%) 600 secs  ',
+  '2026-12-24 05:00:01 +0300 Wake Requests       \t[process=mDNSResponder request=Maintenance deltaSecs=600]',
+  '2026-12-24 05:10:00 +0300 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to rtc/SleepService Using BATT (Charge:100%) 20 secs   ',
+  '2026-12-24 05:10:05 +0300 Assertions          \tSummary- [System: No Assertions] Using Batt(Charge: 100)',
+  '2026-12-24 05:11:00 +0300 Sleep               \tEntering Sleep state due to \'Maintenance Sleep\':TCPKeepAlive=active Using Batt (Charge:100%) 900 secs  ',
+  '2026-12-24 05:26:00 +0300 Wake                \tWake from Deep Idle [CDNVA] : due to lid Using AC (Charge:100%)',
+].join('\n');
+
+test('0.29.15 (F97): время сна Mac по журналу pmset — только внутри прогона, «Wake Requests» сон не прерывает', () => {
+  const at = (t) => Date.parse(`2026-12-24T${t}+03:00`);
+  const min = (a, b) => parseSleepLog(SLEEP_LOG, at(a), at(b)) / 60_000;
+  assert.equal(min('04:50:00', '06:00:00'), 25);
+  assert.equal(min('05:05:00', '05:20:00'), 14, 'сон обрезан границами прогона');
+  assert.equal(min('05:30:00', '06:00:00'), 0);
+  assert.equal(parseSleepLog(null, 0, Date.now()), 0, 'журнал не прочитан');
 });

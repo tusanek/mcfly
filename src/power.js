@@ -29,8 +29,29 @@ export function parseLidClosed(text) {
 }
 
 function runCmd(bin, args) {
-  try { const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 10_000 }); return r.status === 0 ? r.stdout : null; } catch { return null; }
+  try { const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 20_000, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; } catch { return null; }
 }
+
+const SLEEP_LOG_RE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d) (?:(Sleep)\s+Entering Sleep|(?:DarkWake|Wake)\s+(?:DarkWake|Wake) from)/;
+/**
+ * 0.29.15 (F97): `pmset -g log` → сколько миллисекунд Mac спал между from и to. Короткие пробуждения (DarkWake) сон прерывают:
+ * считается только время от «Entering Sleep» до следующего пробуждения. Строки «Wake Requests» — не пробуждение.
+ */
+export function parseSleepLog(text, from, to) {
+  let total = 0; let since = null;
+  const add = (end) => { total += Math.max(0, Math.min(end, to) - Math.max(since, from)); };
+  for (const line of String(text || '').split('\n')) {
+    const m = line.match(SLEEP_LOG_RE);
+    if (!m) continue;
+    const at = Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`);
+    if (m[5]) since ??= at;
+    else if (since != null) { add(at); since = null; }
+  }
+  return total; // сон без записи о пробуждении не считаем: журнал читает уже проснувшийся Mac
+}
+
+/** Сколько миллисекунд Mac спал между from и to (мс) по системному журналу; журнал не прочитан — 0. */
+export function sleptBetween(from, to, { run = runCmd } = {}) { return parseSleepLog(run('pmset', ['-g', 'log']), from, to); }
 
 /** Состояние питания Mac. Команда не сработала — соответствующее поле null. */
 export function readPower({ run = runCmd } = {}) {
