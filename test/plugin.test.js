@@ -179,3 +179,10 @@ test('0.26.8 (F71): отклонённая штатная команда про�
 test('0.29.16 (F98): при параллельной работе отметки в tasks.md ставит лид — правило в роли, промпте и скилле', () => {
   for (const f of [['agents', 'developer.md'], ['prompts', 'run.md'], ['skills', 'mcfly-process', 'SKILL.md']]) assert.match(read(...f), /отметку (в tasks\.md )?ставит лид/, f.join('/'));
 });
+
+test('0.29.17 (F99): mcfly worktree link — отдельный шаг разработчика и строка задания от лида', () => {
+  const dev = read('agents', 'developer.md');
+  assert.match(dev, /^0а\. [^\n]*`mcfly worktree link`/m);
+  assert.doesNotMatch(dev, /Без настройки `worktree\.shared` она ничего не делает/, 'local.properties подключается и без настройки (0.28.11)');
+  assert.match(read('prompts', 'run.md'), /до сборки — `mcfly worktree link`/);
+});
