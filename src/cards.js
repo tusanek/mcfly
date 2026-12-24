@@ -98,6 +98,7 @@ function planBlocks(p, cfg, c, held) {
     if (body) B.push({ t: 'quote', html: body });
   }
   if (c.mcfly.remark) B.push(...part('✏️ Ваше замечание (команда поправит план):', c.mcfly.remark));
+  if (c.mcfly.owner_review) B.unshift(text('<i>✏️ Команда поправила план по вашему замечанию</i>'));
   if (isAutoApprovable(c, cfg)) B.push(text(`<i>Без вашего ответа одобрится само ${fmtShort(approvalDeadline(c, cfg))}</i>`));
   return B;
 }

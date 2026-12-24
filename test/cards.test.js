@@ -177,6 +177,26 @@ test('план с замечанием: молчанием и быстрым п�
   assert.match(buildContext(p, cfg, { now: NOW }), /add-a[^\n]*ЗАМЕЧАНИЕ ВЛАДЕЛЬЦА: «без лишней кнопки»/);
 });
 
+test('план исправлен по замечанию: новый запрос не одобряет его в обход владельца; решение владельца снимает пометку', () => {
+  const { dir, p } = project([['А', { priority: 1, effect: 'daily' }]]); const d = loadIdeas(p); transitionIdea(d, 'I1', 'taken', { actor: 'bot' }); saveIdeas(p, d);
+  const quiet = '## Простыми словами\nТихая правка.\n\n## Как это будет выглядеть\nВидимых изменений нет.\n';
+  fs.writeFileSync(path.join(dir, 'mcfly/config.yaml'), 'project: demo\nideas:\n  fast_sizes: [S]\n');
+  const c = () => listChanges(p.openspecChanges)[0]; const ask = (...a) => spawnSync('node', [BIN, 'approval', 'request', 'add-a', ...a, '--project', dir], { encoding: 'utf8' });
+  plan(dir, 'add-a', { idea: 'I1', remark: 'короче' }, quiet);
+  const r = ask('--idea', 'I1'); assert.equal(r.status, 0, r.stderr); assert.equal(c().mcfly.remark, undefined); assert.equal(c().mcfly.approval, 'pending', r.stdout); assert.equal(c().mcfly.owner_review, true);
+  ask('--idea', 'I1'); assert.equal(c().mcfly.approval, 'pending', 'и повторный запрос не обходит');
+  press(p, 'a', 'add-a'); assert.equal(c().mcfly.approval, 'approved'); assert.equal(c().mcfly.owner_review, undefined);
+  plan(dir, 'add-a', { remark: 'короче' }, quiet); requestApproval(c(), { now: NOW }); assert.equal(isAutoApprovable(c(), cfg), false, 'молчанием — тоже нет');
+});
+
+test('контроль: такой же план без замечания быстрым путём одобряется', () => {
+  const { dir, p } = project([['А', { priority: 1, effect: 'daily' }]]); const d = loadIdeas(p); transitionIdea(d, 'I1', 'taken', { actor: 'bot' }); saveIdeas(p, d);
+  fs.writeFileSync(path.join(dir, 'mcfly/config.yaml'), 'project: demo\nideas:\n  fast_sizes: [S]\n');
+  plan(dir, 'add-a', { idea: 'I1' }, '## Простыми словами\nТихая правка.\n\n## Как это будет выглядеть\nВидимых изменений нет.\n');
+  const r = spawnSync('node', [BIN, 'approval', 'request', 'add-a', '--idea', 'I1', '--project', dir], { encoding: 'utf8' });
+  assert.equal(listChanges(p.openspecChanges)[0].mcfly.approval, 'approved', r.stdout + r.stderr);
+});
+
 test('Telegram отказал: без картинок внутри, затем обычным сообщением — текст целиком, кнопки под последним', async () => {
   const { dir, p } = project([['А', { priority: 1, effect: 'daily', after: `Начало. ${'слово '.repeat(1500)}Конец.` }]]);
   fs.writeFileSync(path.join(dir, 'a.png'), 'x'); const d = loadIdeas(p); setCard(d, 'I1', { images: ['a.png'] }, NOW); saveIdeas(p, d);
