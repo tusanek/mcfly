@@ -333,8 +333,11 @@ test('ночь: прогон не последнего слота ночную �
   fakeClaude(dir, { lines: [resultEvent()] }); // слоты по умолчанию 00:00 и 04:00
   await run({ projectDir: dir, mode: 'night', now: new Date(2026, 8, 29, 0, 5), log: () => {}, sleep: async () => {}, notify: async () => {} });
   assert.deepEqual(listShifts(p).map((s) => s.kind), ['day']);
+  const promptOf = (id) => fs.readFileSync(path.join(p.runs, id, 'prompt.md'), 'utf8');
+  assert.match(promptOf('20260929-0005'), /Это не последний прогон ночи \(последний — в 04:00\): файл mcfly\/shifts\/…-night\.md не пиши/); // 0.29.18 (F100)
   await run({ projectDir: dir, mode: 'night', now: new Date(2026, 8, 29, 4, 5), log: () => {}, sleep: async () => {}, notify: async () => {} });
   assert.deepEqual(listShifts(p).map((s) => s.kind), ['day', 'night'], '04:00 видит ту же дневную, после него — ночная');
+  assert.match(promptOf('20260929-0405'), /Это последний прогон ночи: репортёр также готовит/); assert.doesNotMatch(promptOf('20260929-0405'), /не последний прогон ночи/);
   assert.match(fs.readFileSync(listShifts(p)[1].path, 'utf8'), /^# Смена: ночь → день, .*\(источник: авто\)\nПрогоны: runs\/20260929-0005, runs\/20260929-0405/);
 });
 test('дневной прогон авто-передач не пишет', async () => {

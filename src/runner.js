@@ -402,7 +402,9 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const deadline = new Date(now.getTime() + cfg.run.max_minutes * 60_000);
     const lastSlot = mode === 'night' && slot === [...cfg.schedule.slots].sort().at(-1); // последний по времени, а не по порядку в конфигурации
     const nightFile = lastSlot ? `mcfly/shifts/${shiftFileName('night', now)}` : '';
-    const nightHandoff = lastSlot ? `Это последний прогон ночи: репортёр также готовит текст ${nightFile}, а ты записываешь его в этот файл — передачу «ночь → день» по формату скилла mcfly-process (раздел «Передача смены»), со ссылками на прогоны ночи.` : '';
+    const nightHandoff = lastSlot ? `Это последний прогон ночи: репортёр также готовит текст ${nightFile}, а ты записываешь его в этот файл — передачу «ночь → день» по формату скилла mcfly-process (раздел «Передача смены»), со ссылками на прогоны ночи.`
+      // 0.29.18 (F100): без прямого запрета лид первого прогона писал передачу сам, с выдуманным временем в имени файла
+      : mode === 'night' && slot ? `Это не последний прогон ночи (последний — в ${[...cfg.schedule.slots].sort().at(-1)}): файл mcfly/shifts/…-night.md не пиши и репортёру не поручай — передачу «ночь → день» готовит последний прогон. Что важно следующему прогону, пиши в отчёт («План на следующий прогон»).` : '';
     // 0.16.0: сколько изменений берёт этот прогон — число из запуска (--changes, кнопка в боте), ночной или дневной предел
     const limit = maxChanges(cfg, mode, changes);
     // 0.26.15 (F73): отказы от сжатия — в mcfly/condense-declined.yaml до того, как лид удалит папку закрытого изменения
