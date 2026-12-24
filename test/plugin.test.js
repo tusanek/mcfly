@@ -175,3 +175,7 @@ test('0.26.8 (F71): отклонённая штатная команда про�
   assert.match(skill, /## Машина владельца[\s\S]*Штатную команду проекта[^\n]*run\.allow[^\n]*mcfly trust/);
   assert.match(read('agents', 'developer.md'), /сообщи лиду отклонённую команду дословно/);
 });
+
+test('0.29.16 (F98): при параллельной работе отметки в tasks.md ставит лид — правило в роли, промпте и скилле', () => {
+  for (const f of [['agents', 'developer.md'], ['prompts', 'run.md'], ['skills', 'mcfly-process', 'SKILL.md']]) assert.match(read(...f), /отметку (в tasks\.md )?ставит лид/, f.join('/'));
+});
