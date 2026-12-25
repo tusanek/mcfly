@@ -16,7 +16,7 @@ import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestio
 import { branchProgress, commitPaths, planCodeFiles } from './git.js';
 import { oversizeInChange, condenseCheck } from './specs.js';
 import { listChanges, requestApproval, markPlanCode, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
-import { addVerdict } from './verdicts.js';
+import { checkVerdict, printVerdict } from './verdicts.js';
 import { appendMetric, readMetrics, aggregate, formatEvents } from './metrics.js';
 import { createTelegram, extractMessages } from './telegram.js';
 import * as schedule from './schedule.js';
@@ -543,9 +543,9 @@ export async function main(argv) {
     }
     case 'verdict': {
       if (sub !== 'add') break;
-      const r = addVerdict(p, { change: values.change, role: values.role, verdict: values.verdict, commit: values.commit, note: values.note, runId: runIdEnv }, now);
+      const r = checkVerdict(p, { change: values.change, role: values.role, verdict: values.verdict, commit: values.commit, note: values.note, runId: runIdEnv }, now);
       if (r.error) { console.error(r.error); return 1; }
-      log(`вердикт записан: ${r.rec.change}, ${r.rec.role} — ${r.rec.verdict}, коммит ${r.rec.commit.slice(0, 7)}`); return 0;
+      log(printVerdict(r.rec)); return 0; // в файл пишет прогон, увидев этот ответ в потоке (verdicts.js, verdictWatch)
     }
     case 'telegram': {
       if (sub !== 'pair') break;

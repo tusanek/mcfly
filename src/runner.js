@@ -28,6 +28,7 @@ import { standStopAll } from './stand.js';
 import { emulatorStopAll, findSdk } from './emulator.js';
 import { commandsTrusted, UNTRUSTED_COMMANDS, untrustedRun, binsUntrusted } from './trust.js';
 import { ensureDir, writeJson, appendText, readJson, readText, runId as makeRunId, fmtLocal, fmtShort, fmtDuration, pad2, truncate } from './util.js';
+import { verdictWatch } from './verdicts.js';
 import { readPower, sleptBetween, sleepWatch, willSleep } from './power.js';
 
 /** Команда процесса по pid (ps) или null, если узнать не удалось. */
@@ -453,9 +454,10 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     let slept = 0; // 0.29.11 (F93): сколько раз Mac засыпал посреди ответа Claude
     let denials = 0; // отказы разрешений субагентам и лиду: иначе о них узнаём только из отчёта
     const denied = denialTracker(); // 0.28.2: кто, какая команда, причина — в отчёт прогона
+    const verdicts = verdictWatch(p, { runId: id, warn: (s) => event(`⚠ ${s}`) }); // 0.30.2 (F103)
     let watch = null; // сторож зависания на повторах API — свой на каждую попытку
     let usage = null; // доли лимитов подписки из последнего rate_limit_event
-    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); const s = summarizeEvent(line); if (s) event(s); });
+    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); verdicts(line); const s = summarizeEvent(line); if (s) event(s); });
     const stderrLines = lineSplitter((line) => event(`⚠ ${maskSecrets(line).trim().slice(0, 300)}`));
     const started = new Date();
     if (!trusted) { event(`⚠ ${UNTRUSTED_COMMANDS}`); log(`⚠ ${UNTRUSTED_COMMANDS}`); }
