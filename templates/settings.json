@@ -44,7 +44,8 @@
       "Edit(//**/.env)",
       "Read(//**/.env.*)",
       "Edit(//**/.env.*)",
-      "Edit(//**/mcfly/config.yaml)"
+      "Edit(//**/mcfly/config.yaml)",
+      "Edit(//**/mcfly/verdicts.jsonl)"
     ]
   }
 }

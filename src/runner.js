@@ -454,10 +454,10 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     let slept = 0; // 0.29.11 (F93): сколько раз Mac засыпал посреди ответа Claude
     let denials = 0; // отказы разрешений субагентам и лиду: иначе о них узнаём только из отчёта
     const denied = denialTracker(); // 0.28.2: кто, какая команда, причина — в отчёт прогона
-    const verdicts = verdictWatch(p, { runId: id, warn: (s) => event(`⚠ ${s}`) }); // 0.30.2 (F103)
+    const verdicts = verdictWatch(p, { runId: id, warn: (s) => event(`⚠ ${maskSecrets(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`) }); // 0.30.2 (F103)
     let watch = null; // сторож зависания на повторах API — свой на каждую попытку
     let usage = null; // доли лимитов подписки из последнего rate_limit_event
-    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); verdicts(line); const s = summarizeEvent(line); if (s) event(s); });
+    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); verdicts.line(line); const s = summarizeEvent(line); if (s) event(s); });
     const stderrLines = lineSplitter((line) => event(`⚠ ${maskSecrets(line).trim().slice(0, 300)}`));
     const started = new Date();
     if (!trusted) { event(`⚠ ${UNTRUSTED_COMMANDS}`); log(`⚠ ${UNTRUSTED_COMMANDS}`); }
@@ -515,7 +515,8 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     { const n = standStopAll({ logsDir: p.logs }); if (n) event(`🧹 стенд${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
     // 0.29.0 (F84): эмуляторы mcfly не живут после прогона
     { const n = emulatorStopAll({ logsDir: p.logs, sdk: findSdk({ mainDir: projectDir }) }); if (n) event(`🧹 эмулятор${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
-    logStream.end(); eventsStream.end();
+    verdicts.finish();
+    logStream.end(); await new Promise((done) => eventsStream.end(done)); // дождаться диска: журнал коммитится следом
     const fallback = writeFallbackSummary({ projectDir, runDir, id, started, resultText: parsed.resultText || parsed.errorText });
     // 0.28.2: отказы разрешений — в отчёт прогона от mcfly: субагент мог промолчать о них в ответе лиду
     const deniedList = denied.list();

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { appendText, readText, truncate } from './util.js';
+import { appendText, readText, writeText, truncate } from './util.js';
 
 /**
  * 0.30.2 (F103): вердикты проверки вместе с коммитом, к которому относятся, — mcfly/verdicts.jsonl. Раньше они жили только
@@ -43,23 +43,46 @@ export function addVerdict(p, input, now) {
 const PRINT = 'вердикт принят: ';
 export const printVerdict = (rec) => PRINT + JSON.stringify(rec);
 const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => x?.text || '').join('\n') : '');
-/** Сторож потока claude -p: ответы на `mcfly verdict add` → запись, если роль участника (её называет Claude Code) та же; иначе — warn. */
+/** Одна команда `mcfly verdict add` без `;`, `&`, `|` и перенаправлений: иначе в ответе может быть чужой текст. Знаки в кавычках не в счёт. */
+const single = (cmd) => /^\s*mcfly verdict add\s/.test(cmd) && !/[;&|<>`\n]/.test(cmd.trim().replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""'));
+/** Запись из ответа: все поля — строки, имя изменения — как у OpenSpec; иначе null. */
+function parsePrinted(line) {
+  let v; try { v = JSON.parse(line.slice(PRINT.length)); } catch { return null; }
+  if (!v || !['change', 'role', 'verdict', 'commit'].every((k) => typeof v[k] === 'string')) return null;
+  return Object.hasOwn(VERDICT_ROLES, v.role) && /^[a-z0-9][a-z0-9._-]*$/i.test(v.change) ? { ...v, note: typeof v.note === 'string' ? v.note : '' } : null;
+}
+/**
+ * Сторож потока claude -p. line(строка): ответ на `mcfly verdict add` → запись, если роль участника (её называет Claude Code) та же;
+ * иначе — warn. finish(): строки, появившиеся в файле мимо прогона, убирает — файл доступен командам участников.
+ */
 export function verdictWatch(p, { runId, warn = () => {} }) {
-  const calls = new Set();
-  return (line) => {
-    if (!line.includes('mcfly verdict add') && !line.includes(PRINT)) return;
-    let ev; try { ev = JSON.parse(line); } catch { return; }
-    const parts = Array.isArray(ev?.message?.content) ? ev.message.content : [];
-    for (const c of parts) {
-      if (c?.type === 'tool_use' && c.name === 'Bash' && /(^|[\s;&|(])mcfly verdict add\s/.test(c.input?.command || '')) calls.add(c.id);
-      if (c?.type !== 'tool_result' || !calls.delete(c.tool_use_id) || c.is_error) continue;
-      const said = resultText(c.content).split('\n').find((l) => l.startsWith(PRINT));
-      let v = null; try { v = JSON.parse(said.slice(PRINT.length)); } catch {}
-      if (!v) continue;
-      if (ev.subagent_type !== `mcfly:${v.role}`) { warn(`вердикт за роль ${v.role} от ${ev.subagent_type || 'лида'} не записан`); continue; }
-      const r = addVerdict(p, { ...v, runId });
-      if (r.error) warn(`вердикт ${v.role} не записан: ${r.error}`);
-    }
+  const calls = new Map(); let known = readText(p.verdicts, '');
+  const take = (ev, c) => {
+    const alone = calls.get(c.tool_use_id); calls.delete(c.tool_use_id);
+    const said = resultText(c.content).split('\n').filter((l) => l.startsWith(PRINT));
+    if (c.is_error || !said.length) return;
+    if (!alone || said.length > 1) { warn('вердикт не записан: `mcfly verdict add` запускают отдельной командой'); return; }
+    const v = parsePrinted(said[0]);
+    if (!v) { warn('вердикт не записан: ответ команды не разобран'); return; }
+    if (ev.subagent_type !== `mcfly:${v.role}`) { warn(`вердикт за роль ${v.role} от ${ev.subagent_type || 'лида'} не записан`); return; }
+    const r = addVerdict(p, { ...v, runId });
+    if (r.error) warn(`вердикт ${v.role} не записан: ${r.error}`); else known += JSON.stringify(r.rec) + '\n';
+  };
+  return {
+    line(line) {
+      if (!line.includes('mcfly verdict add') && !line.includes(PRINT)) return;
+      try {
+        const ev = JSON.parse(line);
+        for (const c of Array.isArray(ev?.message?.content) ? ev.message.content : []) {
+          if (c?.type === 'tool_use' && c.name === 'Bash' && String(c.input?.command || '').includes('mcfly verdict add')) calls.set(c.id, single(String(c.input.command)));
+          else if (c?.type === 'tool_result' && calls.has(c.tool_use_id)) take(ev, c);
+        }
+      } catch (e) { warn(`вердикт не разобран: ${e.message}`); } // поток не должен ронять прогон
+    },
+    finish() {
+      if (readText(p.verdicts, '') === known) return;
+      writeText(p.verdicts, known); warn('mcfly/verdicts.jsonl меняли мимо прогона — оставлены только вердикты, принятые прогоном');
+    },
   };
 }
 

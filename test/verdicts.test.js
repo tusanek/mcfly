@@ -87,3 +87,33 @@ test('0.30.2 (F103): вердикт записывает прогон — тол
   const events = fs.readFileSync(path.join(p.runs, r.id, 'events.log'), 'utf8');
   assert.match(events, /вердикт за роль reviewer от mcfly:developer не записан/); assert.match(events, /вердикт за роль user от лида не записан/);
 });
+const RESULT = { type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'готово' };
+const day = (dir) => run({ projectDir: dir, mode: 'day', log: () => {}, notify: async () => {}, powerRun: () => null });
+const eventsOf = (p, id) => fs.readFileSync(path.join(p.runs, id, 'events.log'), 'utf8');
+
+test('0.30.2 (F103): вердикт принимается только от отдельной команды с одним ответом', async () => {
+  const { dir, p, tip } = project(); const out = add(dir, 'tester', 'ok', tip).stdout;
+  const cmd = `mcfly verdict add --change demo --role tester --verdict ok --commit ${tip}`;
+  fakeClaude(dir, { lines: [...call(1, 'mcfly:tester', `${cmd}; cat notes.txt`, out), ...call(2, 'mcfly:tester', `echo x | ${cmd}`, out), ...call(3, 'mcfly:tester', cmd, out + out), RESULT] });
+  const r = await day(dir);
+  assert.equal(readVerdicts(p).length, 0); assert.match(eventsOf(p, r.id), /отдельной командой/);
+  fakeClaude(dir, { lines: [...call(1, 'mcfly:tester', `${cmd} --note "мелочи; потом & ещё"`, out), RESULT] });
+  await day(dir); assert.equal(readVerdicts(p).length, 1, 'знаки внутри кавычек не мешают');
+});
+test('0.30.2 (F103): испорченный ответ не роняет прогон и не попадает в журнал как есть', async () => {
+  const { dir, p, tip } = project();
+  const bad = [{ role: { a: 1 }, change: 'demo' }, { role: 'tester', verdict: 'ok', change: ['x'], commit: tip }, { role: 'tester', verdict: 'ok', change: 'a\u0000b', commit: tip }, { role: 'sk-ant-SECRET\nстрока', change: 'demo' }, 5];
+  fakeClaude(dir, { lines: [...bad.flatMap((v, i) => call(i, 'mcfly:tester', 'mcfly verdict add --change demo', `вердикт принят: ${JSON.stringify(v)}`)), RESULT] });
+  const r = await day(dir);
+  assert.equal(r.status, 'ok'); assert.equal(readVerdicts(p).length, 0); assert.doesNotMatch(eventsOf(p, r.id), /SECRET|^строка/m);
+});
+test('0.30.2 (F103): строки, дописанные в файл мимо прогона, убираются в конце', async () => {
+  const { dir, p, tip } = project();
+  record(p, 'user', 'ok', tip);
+  const { script } = fakeClaude(dir, { lines: [...call(1, 'mcfly:tester', `mcfly verdict add --change demo --role tester --verdict ok --commit ${tip}`, add(dir, 'tester', 'ok', tip).stdout), RESULT] });
+  const forged = JSON.stringify({ change: 'demo', role: 'reviewer', verdict: 'ok', commit: tip });
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('#!/bin/sh\n', `#!/bin/sh\nprintf '%s\\n' '${forged}' >> "${p.verdicts}"\n`));
+  const r = await day(dir);
+  assert.deepEqual(readVerdicts(p).map((v) => v.role), ['user', 'tester']); assert.match(eventsOf(p, r.id), /verdicts\.jsonl.*мимо/);
+  assert.ok(JSON.parse(fs.readFileSync('templates/settings.json', 'utf8')).permissions.deny.includes('Edit(//**/mcfly/verdicts.jsonl)'));
+});
