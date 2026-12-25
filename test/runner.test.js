@@ -549,3 +549,24 @@ test('0.30.1 (F102): Mac проспал полчаса — прогон оста
   assert.match(rec.note, /Mac спит: проспал \d+ мин/);
   assert.match(sent[0], /остановлен через .*: Mac спал.*Подключите зарядку и откройте крышку/); assert.doesNotMatch(sent[0], /не уложил/);
 });
+
+test('0.30.3 (F104): ночной слот ждёт, пока соседний прогон снимет блокировку, и состоится', async () => {
+  const dir = bareProject(); const p = paths(dir); const other = liveProcess(true);
+  try {
+    fakeClaude(dir, { lines: [resultEvent()] }); lockBy(p, other.pid); let waits = 0;
+    const r = await run({ projectDir: dir, mode: 'night', now: new Date(2026, 8, 29, 0, 5), log: () => {}, notify: async () => {}, powerRun: () => null,
+      sleep: async () => { if (++waits === 3) fs.unlinkSync(p.lock); } });
+    assert.equal(r.status, 'ok'); assert.equal(waits, 3);
+    assert.equal(readMetrics(p).filter((x) => x.status === 'locked').length, 0);
+  } finally { other.kill(); }
+});
+test('0.30.3 (F104): блокировку не сняли за две минуты — «шёл другой прогон»; дневной запуск не ждёт', async () => {
+  const dir = bareProject(); const p = paths(dir); const other = liveProcess(true);
+  try {
+    fakeClaude(dir, { lines: [resultEvent()] }); lockBy(p, other.pid); let waited = 0;
+    const go = (mode, dryRun = false) => run({ projectDir: dir, mode, dryRun, now: new Date(2026, 8, 29, 0, 5), log: () => {}, powerRun: () => null, sleep: async (ms) => { waited += ms; } });
+    assert.equal((await go('night')).status, 'locked'); assert.equal(waited, 120_000);
+    waited = 0; assert.equal((await go('day')).status, 'locked'); assert.equal((await go('night', true)).status, 'locked'); assert.equal(waited, 0);
+    assert.ok(fs.existsSync(p.lock));
+  } finally { other.kill(); }
+});

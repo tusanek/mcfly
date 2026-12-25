@@ -355,6 +355,7 @@ export function afterLastSlot(now, slots) {
   return min >= last && min < last + 12 * 60;
 }
 
+const SLOT_LOCK_WAIT_MS = 2 * 60_000; const SLOT_LOCK_STEP_MS = 5_000;
 /** Прогон команды. mode: night (с проверкой окна слота) | day. */
 export async function run({ projectDir, mode = 'day', dryRun = false, now = new Date(), log = console.log, sleep = realSleep, notify = null, beforeAttempt = null, apiWatch = {}, startRun = spawnDayRun, chained = process.env.MCFLY_CHAINED === '1', changes = null, powerRun = undefined, sleepGuard = {} }) {
   const p = paths(projectDir);
@@ -379,7 +380,16 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     log(`⚠ ${UNTRUSTED_COMMANDS}`); return { status: 'error', id };
   }
   // Лок старше лимита прогона с запасом — брошенный: runner убивает claude по таймауту, живой прогон столько не держит лок.
-  if (!acquireLock(p, { maxAgeMs: (cfg.run.max_minutes + 30) * 60_000, id })) {
+  const lock = () => acquireLock(p, { maxAgeMs: (cfg.run.max_minutes + 30) * 60_000, id });
+  let locked = lock();
+  // 0.30.3 (F104): прошлый прогон ночи встаёт по лимиту как раз к следующему слоту — слот терялся из-за 2–4 секунд
+  if (!locked && slot && !dryRun) {
+    log(`Идёт другой прогон — жду до ${SLOT_LOCK_WAIT_MS / 60_000} мин, пока он закончится.`);
+    let waited = 0;
+    while (!locked && waited < SLOT_LOCK_WAIT_MS) { await sleep(SLOT_LOCK_STEP_MS); waited += SLOT_LOCK_STEP_MS; locked = lock(); }
+    now = new Date(now.getTime() + waited); // срок прогона — от настоящего начала
+  }
+  if (!locked) {
     // Запись без коммита: коммитит идущий прогон. В сводке слот будет «не запущен (шёл другой прогон)», а не «Mac спал».
     if (!dryRun) recordRun(p, { id, mode, slot, started_at: now.toISOString(), ended_at: now.toISOString(), status: 'locked', note: 'шёл другой прогон (mcfly/.lock)' });
     log('Другой прогон уже идёт (mcfly/.lock).'); return { status: 'locked', id };
