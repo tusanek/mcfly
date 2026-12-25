@@ -139,3 +139,19 @@ test('0.30.2 (F103): файл вердиктов — ссылка ещё до п
   record(p, 'tester', 'ok', tip);
   assert.equal(fs.readFileSync(alien, 'utf8'), text, 'чужой файл цел'); assert.deepEqual(readVerdicts(p).map((v) => v.role), ['tester']);
 });
+test('0.30.2 (F103): список пуст, а в прогоне на месте файла появилась ссылка — убрана, в коммит не попадает', async () => {
+  for (const ln of ['ln', 'ln -s']) {
+    const { dir, p } = project(); const alien = path.join(dir, '..', `${path.basename(dir)}-alien.txt`); fs.writeFileSync(alien, 'моё\n');
+    const { script } = fakeClaude(dir, { lines: [RESULT] });
+    fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('#!/bin/sh\n', `#!/bin/sh\n${ln} "${alien}" "${p.verdicts}"\n`));
+    const r = await day(dir);
+    assert.equal(fs.readFileSync(alien, 'utf8'), 'моё\n'); assert.match(eventsOf(p, r.id), /verdicts\.jsonl.*мимо/, ln);
+    const st = fs.lstatSync(p.verdicts, { throwIfNoEntry: false }); assert.ok(!st || (st.isFile() && st.nlink === 1 && st.size === 0), ln);
+  }
+});
+test('0.30.2 (F103): канал (FIFO) на месте файла не подвешивает чтение', { skip: process.platform === 'win32' }, () => {
+  const { dir, p } = project(); spawnSync('mkfifo', [p.verdicts]);
+  const code = `import { readVerdicts } from ${JSON.stringify(path.resolve('src/verdicts.js'))}; console.log(readVerdicts({ verdicts: ${JSON.stringify(p.verdicts)} }).length)`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' });
+  assert.equal(r.stdout.trim(), '0', 'чтение зависло');
+});

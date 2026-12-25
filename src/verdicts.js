@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readOwn, writeOwn, truncate } from './util.js';
 
@@ -81,7 +82,8 @@ export function verdictWatch(p, { runId, warn = () => {} }) {
     },
     finish() {
       try {
-        if (readOwn(p.verdicts) === known) return;
+        const st = fs.lstatSync(p.verdicts, { throwIfNoEntry: false }); // ссылка читается как пустой файл — вид проверяем отдельно
+        if (st ? st.isFile() && st.nlink === 1 && readOwn(p.verdicts) === known : known === '') return;
         writeOwn(p.verdicts, known);
         warn('mcfly/verdicts.jsonl меняли мимо прогона — оставлены только вердикты, принятые прогоном');
       } catch (e) { warn(`mcfly/verdicts.jsonl не восстановлен: ${e.message}`); } // учёт прогона важнее
