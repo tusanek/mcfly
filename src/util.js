@@ -17,9 +17,9 @@ export function openOwn(file) {
   return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW, 0o644);
 }
 export function writeOwn(file, data) { const fd = openOwn(file); try { fs.writeSync(fd, data); } finally { fs.closeSync(fd); } }
-/** Текст своего файла оттуда же: не по ссылке и не файл со вторым именем (жёсткая ссылка на чужой) — иначе ''. Хвост журнала уходит агенту в ответе. */
+/** Текст своего файла оттуда же: не по ссылке и не файл со вторым именем (жёсткая ссылка на чужой) — иначе ''. O_NONBLOCK: канал (FIFO) на этом месте не подвешивает чтение. Хвост журнала уходит агенту в ответе. */
 export function readOwn(file) {
-  let fd; try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return ''; }
+  let fd; try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { return ''; }
   try { const st = fs.fstatSync(fd); return st.isFile() && st.nlink === 1 ? fs.readFileSync(fd, 'utf8') : ''; } catch { return ''; } finally { fs.closeSync(fd); }
 }
 export function readJson(p, fallback = null) {

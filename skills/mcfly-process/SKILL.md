@@ -15,7 +15,7 @@ description: Процесс ИИ-команды mcfly — цикл прогон�
 - `openspec/specs` — правда о системе; `openspec/changes/<имя>` — единица работы (proposal, дельты specs, design, tasks).
 - `mcfly/goals.md` — цели владельца: текст не менять; галочку у сделанного пункта его бэклога ставит сам mcfly в конце прогона и пишет об этом в итоге — просить об этом владельца не нужно.
 - `mcfly/findings.yaml` — находки для доработки самого mcfly (только через `mcfly finding add`).
-- `mcfly/progress.md` — журнал; `mcfly/questions.yaml` и `mcfly/answers.md` — вопросы человеку и ответы; `mcfly/runs/<id>/summary.md` — отчёты; `mcfly/metrics.jsonl` — метрики (только через `mcfly metric add`, напрямую не редактировать).
+- `mcfly/progress.md` — журнал; `mcfly/questions.yaml` и `mcfly/answers.md` — вопросы человеку и ответы; `mcfly/runs/<id>/summary.md` — отчёты; `mcfly/metrics.jsonl` — метрики (только через `mcfly metric add`, напрямую не редактировать); `mcfly/verdicts.jsonl` — вердикты тестировщика, ревьюера и пользователя с проверенным коммитом: каждая роль записывает свой сама (`mcfly verdict add`), лид за них не пишет; пока последний коммит ветки тот же, вердикт действует и в следующем прогоне.
 
 ## Ворота качества
 - Тесты: красный → зелёный для каждой задачи; полный набор зелёный перед слиянием.

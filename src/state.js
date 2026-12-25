@@ -14,6 +14,7 @@ export function paths(projectDir) {
     ideasArchive: path.join(root, 'ideas-archive.yaml'), // 0.27.0 (F77): решённые пункты старше ideas.archive_days
     findings: path.join(root, 'findings.yaml'),
     metrics: path.join(root, 'metrics.jsonl'),
+    verdicts: path.join(root, 'verdicts.jsonl'), // 0.30.2 (F103)
     state: path.join(root, 'state.json'),
     lock: path.join(root, '.lock'),
     runs: path.join(root, 'runs'),

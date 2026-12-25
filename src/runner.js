@@ -28,7 +28,8 @@ import { standStopAll } from './stand.js';
 import { emulatorStopAll, findSdk } from './emulator.js';
 import { commandsTrusted, UNTRUSTED_COMMANDS, untrustedRun, binsUntrusted } from './trust.js';
 import { ensureDir, writeJson, appendText, readJson, readText, runId as makeRunId, fmtLocal, fmtShort, fmtDuration, pad2, truncate } from './util.js';
-import { readPower, sleptBetween } from './power.js';
+import { verdictWatch } from './verdicts.js';
+import { readPower, sleptBetween, sleepWatch, willSleep } from './power.js';
 
 /** Команда процесса по pid (ps) или null, если узнать не удалось. */
 function processCommand(pid) {
@@ -105,7 +106,7 @@ export function recordRun(p, record) {
 }
 
 /** Служебные файлы команды, которые runner коммитит сам после прогона: журнал, метрики, вопросы, ответы и каталоги прогонов. */
-const STATE_PATHS = ['mcfly/progress.md', 'mcfly/metrics.jsonl', 'mcfly/questions.yaml', 'mcfly/answers.md', 'mcfly/ideas.yaml', 'mcfly/ideas-archive.yaml', 'mcfly/findings.yaml', 'mcfly/runs', 'mcfly/shifts'];
+const STATE_PATHS = ['mcfly/progress.md', 'mcfly/metrics.jsonl', 'mcfly/verdicts.jsonl', 'mcfly/questions.yaml', 'mcfly/answers.md', 'mcfly/ideas.yaml', 'mcfly/ideas-archive.yaml', 'mcfly/findings.yaml', 'mcfly/runs', 'mcfly/shifts'];
 const RAW_LOG = ':(exclude)mcfly/runs/*/stdout.log'; // сырой вывод claude не коммитится, даже если в .gitignore нет строки
 /** Метаданные одобрения изменений (.openspec.yaml), изменённые runner'ом (авто-одобрение по сроку, ответы из Telegram) или человеком. */
 const approvalMeta = (projectDir) => changedTrackedFiles(projectDir).filter((f) => /^openspec\/changes\/[^/]+\/\.openspec\.yaml$/.test(f));
@@ -245,6 +246,7 @@ export function finishText(cfg, record) {
   const took = fmtDuration(record.duration_ms || 0);
   if (record.status === 'ok') return `${head} прошёл успешно, ${took}.${sleptText(record)}`;
   if (record.status === 'quota') return `${head} остановлен через ${took}: кончился лимит подписки. Команда продолжит с того же места, когда лимит обновится.`;
+  if (record.stopped_asleep) return `${head} остановлен через ${took}: Mac спал${record.slept_minutes ? ` (${record.slept_minutes} мин)` : ''}, работа не шла. Подключите зарядку и откройте крышку. Незаконченное подхватит следующий прогон.`;
   if (record.status === 'timeout' && (record.slept || record.slept_minutes)) return `${head} остановлен через ${took}: ${record.note?.includes('аккумулятор') ? 'Mac работал от аккумулятора и засыпал' : 'Mac засыпал'} во время прогона — работа шла урывками и не уложилась в отведённое время. Подключите зарядку и не закрывайте крышку на ночь. Незаконченное подхватит следующий прогон.`;
   if (record.status === 'timeout') return `${head} остановлен через ${took}: не уложился в отведённое время. Незаконченное подхватит следующий прогон.`;
   return `${head} завершён: ${STATUS_RU[record.status] || record.status}, ${took}.`;
@@ -354,8 +356,9 @@ export function afterLastSlot(now, slots) {
   return min >= last && min < last + 12 * 60;
 }
 
+const SLOT_LOCK_WAIT_MS = 2 * 60_000; const SLOT_LOCK_STEP_MS = 5_000;
 /** Прогон команды. mode: night (с проверкой окна слота) | day. */
-export async function run({ projectDir, mode = 'day', dryRun = false, now = new Date(), log = console.log, sleep = realSleep, notify = null, beforeAttempt = null, apiWatch = {}, startRun = spawnDayRun, chained = process.env.MCFLY_CHAINED === '1', changes = null, powerRun = undefined }) {
+export async function run({ projectDir, mode = 'day', dryRun = false, now = new Date(), log = console.log, sleep = realSleep, notify = null, beforeAttempt = null, apiWatch = {}, startRun = spawnDayRun, chained = process.env.MCFLY_CHAINED === '1', changes = null, powerRun = undefined, sleepGuard = {} }) {
   const p = paths(projectDir);
   loadEnv(projectDir);
   const cfg = loadConfig(p.config);
@@ -378,13 +381,33 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     log(`⚠ ${UNTRUSTED_COMMANDS}`); return { status: 'error', id };
   }
   // Лок старше лимита прогона с запасом — брошенный: runner убивает claude по таймауту, живой прогон столько не держит лок.
-  if (!acquireLock(p, { maxAgeMs: (cfg.run.max_minutes + 30) * 60_000, id })) {
+  const lock = () => acquireLock(p, { maxAgeMs: (cfg.run.max_minutes + 30) * 60_000, id });
+  let locked = lock();
+  // 0.30.3 (F104): прошлый прогон ночи встаёт по лимиту как раз к следующему слоту — слот терялся из-за 2–4 секунд
+  if (!locked && slot && !dryRun) {
+    log(`Идёт другой прогон — жду до ${SLOT_LOCK_WAIT_MS / 60_000} мин, пока он закончится.`);
+    let waited = 0;
+    while (!locked && waited < SLOT_LOCK_WAIT_MS) { await sleep(SLOT_LOCK_STEP_MS); waited += SLOT_LOCK_STEP_MS; locked = lock(); }
+    now = new Date(now.getTime() + waited); // срок прогона — от настоящего начала
+  }
+  if (!locked) {
     // Запись без коммита: коммитит идущий прогон. В сводке слот будет «не запущен (шёл другой прогон)», а не «Mac спал».
     if (!dryRun) recordRun(p, { id, mode, slot, started_at: now.toISOString(), ended_at: now.toISOString(), status: 'locked', note: 'шёл другой прогон (mcfly/.lock)' });
     log('Другой прогон уже идёт (mcfly/.lock).'); return { status: 'locked', id };
   }
   let outcome;
   try {
+    // 0.30.1 (F102): ноутбук на аккумуляторе с закрытой крышкой спит — прогон три часа держал бы блокировку впустую
+    if (!dryRun && process.platform === 'darwin' && willSleep(readPower({ run: powerRun }))) {
+      const why = 'ноутбук работает от аккумулятора с закрытой крышкой';
+      if (mode === 'night' && afterLastSlot(now, cfg.schedule.slots)) ensureNightHandoff(p, now);
+      recordRun(p, { id, mode, slot, started_at: now.toISOString(), ended_at: now.toISOString(), status: 'missed', note: `не запущен: ${why} — Mac уснул бы посреди прогона` });
+      commitRunState(projectDir, id, log);
+      const text = `💤 mcfly ${cfg.project}: прогон ${runWhen({ slot, started_at: now })} не запущен — ${why}, Mac уснул бы посреди работы. Подключите зарядку и напишите «запусти» или дождитесь следующего прогона по расписанию.`;
+      try { await (notify || telegramNotifier(cfg))(text); } catch (e) { log(`Сообщение в Telegram не отправлено: ${e.message}; поставлено в очередь.`); enqueueNotice(p, { text, keyboard: [] }); }
+      log(`Прогон ${id} не запущен: ${why}.`);
+      return { status: 'missed', id };
+    }
     if (!dryRun) {
       // Задание answers держит блокировку опроса на длинный опрос (до 25 с) и отпускает её между опросами — ждём её с запасом.
       // Не дождались — ответы применяет само задание, сразу по приходу.
@@ -431,9 +454,10 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     let slept = 0; // 0.29.11 (F93): сколько раз Mac засыпал посреди ответа Claude
     let denials = 0; // отказы разрешений субагентам и лиду: иначе о них узнаём только из отчёта
     const denied = denialTracker(); // 0.28.2: кто, какая команда, причина — в отчёт прогона
+    const verdicts = verdictWatch(p, { runId: id, warn: (s) => event(`⚠ ${maskSecrets(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`) }); // 0.30.2 (F103)
     let watch = null; // сторож зависания на повторах API — свой на каждую попытку
     let usage = null; // доли лимитов подписки из последнего rate_limit_event
-    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); const s = summarizeEvent(line); if (s) event(s); });
+    const stdoutLines = lineSplitter((line) => { watch?.line(line); const rl = rateLimitInfo(line); if (rl) usage = rl; if (permissionDenial(line)) denials += 1; if (sleptMidRun(line)) slept += 1; denied.line(line); verdicts.line(line); const s = summarizeEvent(line); if (s) event(s); });
     const stderrLines = lineSplitter((line) => event(`⚠ ${maskSecrets(line).trim().slice(0, 300)}`));
     const started = new Date();
     if (!trusted) { event(`⚠ ${UNTRUSTED_COMMANDS}`); log(`⚠ ${UNTRUSTED_COMMANDS}`); }
@@ -450,6 +474,11 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
       if (v.message) { event(`🔌 ${v.message}`); vpnNotes.push(v.message); }
       return v;
     };
+    // 0.30.1 (F102): свой таймер, а не сторож попытки — сон бывает и в паузе между попытками
+    const asleep = sleepWatch({ readPower: () => readPower({ run: powerRun }), ...(sleepGuard.clock ? { clock: sleepGuard.clock } : {}) });
+    const sleepTimer = process.platform === 'darwin' ? setInterval(() => asleep.tick(), sleepGuard.intervalMs ?? 30_000) : null;
+    sleepTimer?.unref();
+    const asleepReason = () => (sleepTimer ? asleep.tick() : null);
     await checkVpn();
     for (;;) {
       attempts += 1;
@@ -457,7 +486,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
       watch = apiRetryWatch({ stallMs: cfg.run.api_stall_minutes * 60_000, spanMs: cfg.run.api_retry_span_minutes * 60_000, ...apiWatch });
       result = await runProcess({ bin: runCfg.run.claude_bin, args, cwd: projectDir, env, timeoutMs: Math.max(60_000, runDeadline - Date.now()),
         onStdout: (chunk) => { logStream.write(chunk); stdoutLines.push(chunk); }, onStderr: (chunk) => { logStream.write(chunk); stderrLines.push(chunk); },
-        watchdog: { check: watch.check, intervalMs: apiWatch.intervalMs ?? 30_000 } });
+        watchdog: { check: () => asleepReason() || watch.check(), intervalMs: sleepGuard.intervalMs ?? apiWatch.intervalMs ?? 30_000 } });
       stdoutLines.flush(); stderrLines.flush();
       if (result.aborted) event(`⛔ прерван: ${result.aborted}`);
       parsed = parseResult(result);
@@ -466,7 +495,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
       if (parsed.turns != null) turns = (turns || 0) + parsed.turns;
       // 0.26.9: роли — сумма по попыткам, как ходы: пустой повтор после обрыва сети не затирает счёт прошлых попыток
       if (parsed.subagents) subagents = subagents ? Object.fromEntries(Object.keys(parsed.subagents).map((k) => [k, (subagents[k] || 0) + parsed.subagents[k]])) : { ...parsed.subagents };
-      if (parsed.status !== 'network' || attempts > cfg.run.network_retries) break;
+      if (parsed.status !== 'network' || attempts > cfg.run.network_retries || asleepReason()) break;
       const left = runDeadline - (Date.now() + retryMs);
       if (left <= 0 || left < minRetryMs) {
         shortRetry = `повтор не запущен: после паузы до конца лимита прогона осталось бы ${Math.max(0, Math.round(left / 60_000))} мин (меньше ${cfg.run.min_retry_minutes})`;
@@ -476,12 +505,18 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
       const reconnected = (await checkVpn()).action === 'reconnected';
       event(`↻ нет доступа к API (${parsed.errorText.split('\n')[0].slice(0, 120)}), повтор ${reconnected ? 'сразу' : `через ${cfg.run.network_retry_minutes} мин`} (попытка ${attempts + 1} из ${cfg.run.network_retries + 1})`);
       if (!reconnected) await sleep(retryMs);
+      if (asleepReason()) break; // уснул в паузе — новую попытку не начинаем
     }
+    if (sleepTimer) clearInterval(sleepTimer);
+    // 0.30.1 (F102): остановил сон, а не сеть; прогон, успевший закончиться сам, остаётся как есть
+    const stoppedAsleep = parsed.status === 'network' ? asleepReason() : null;
+    if (stoppedAsleep) { event(`💤 ${stoppedAsleep} — прогон остановлен`); parsed = { ...parsed, status: 'timeout', errorText: stoppedAsleep }; }
     // 0.22.0: стенд, который команда забыла остановить, не живёт после прогона; 0.23.4 (F44) — все стенды всех каталогов
     { const n = standStopAll({ logsDir: p.logs }); if (n) event(`🧹 стенд${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
     // 0.29.0 (F84): эмуляторы mcfly не живут после прогона
     { const n = emulatorStopAll({ logsDir: p.logs, sdk: findSdk({ mainDir: projectDir }) }); if (n) event(`🧹 эмулятор${n > 1 ? `ы (${n})` : ''} остановлен${n > 1 ? 'ы' : ''} после прогона`); }
-    logStream.end(); eventsStream.end();
+    verdicts.finish();
+    logStream.end(); await new Promise((done) => eventsStream.end(done)); // дождаться диска: журнал коммитится следом
     const fallback = writeFallbackSummary({ projectDir, runDir, id, started, resultText: parsed.resultText || parsed.errorText });
     // 0.28.2: отказы разрешений — в отчёт прогона от mcfly: субагент мог промолчать о них в ответе лиду
     const deniedList = denied.list();
@@ -500,7 +535,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const sleptNote = slept || sleptMinutes ? sleepNote(slept, process.platform === 'darwin' ? readPower({ run: powerRun }).onBattery : null, sleptMinutes) : '';
     const record = {
       id, mode, slot, started_at: started.toISOString(), ended_at: new Date().toISOString(), status: parsed.status, attempts, duration_ms: Date.now() - started.getTime(), exit_code: result.exitCode,
-      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, ...(slept ? { slept } : {}), ...(sleptMinutes ? { slept_minutes: sleptMinutes } : {}), subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
+      cost_usd: costUsd, turns, usage, max_changes: limit, ...(chained ? { chained: true } : {}), permission_denials: denials, ...(slept ? { slept } : {}), ...(sleptMinutes ? { slept_minutes: sleptMinutes } : {}), ...(stoppedAsleep ? { stopped_asleep: true } : {}), subagents, session_id: parsed.sessionId, validate_ok: validate.ok, dirty_files: dirty, error: parsed.errorText,
       note: [parsed.status !== 'ok' ? parsed.errorText.split('\n')[0] : '', sleptNote, shortRetry, ...new Set(vpnNotes), denials ? `отказов разрешений: ${denials}${deniedList.length ? ` (${deniedList.slice(0, 3).map((d) => `${d.role}: ${truncate(d.command, 60)}`).join(', ')})` : ''}` : '', fallback ? 'репортёр не написал отчёт, записана авто-сводка' : '', validateNote(validate),
         dirty ? `незакоммиченных файлов: ${dirty}` : '', unfinished.length ? `незакоммиченная работа в worktree: ${unfinished.map(describeWorktree).join(', ')}` : ''].filter(Boolean).join('; '),
     };

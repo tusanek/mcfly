@@ -7,6 +7,7 @@
       "Bash(mcfly ideas card *)",
       "Bash(mcfly metric add *)",
       "Bash(mcfly question add *)",
+      "Bash(mcfly verdict add *)",
       "Bash(mcfly samples shoot *)",
       "Bash(mcfly stand start)",
       "Bash(mcfly stand start --project *)",
@@ -43,7 +44,8 @@
       "Edit(//**/.env)",
       "Read(//**/.env.*)",
       "Edit(//**/.env.*)",
-      "Edit(//**/mcfly/config.yaml)"
+      "Edit(//**/mcfly/config.yaml)",
+      "Edit(//**/mcfly/verdicts.jsonl)"
     ]
   }
 }

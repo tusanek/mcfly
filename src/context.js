@@ -9,6 +9,7 @@ import { listActions } from './action-config.js';
 import { oversizeSpecs, loadDeclinedCondense } from './specs.js';
 import { cardOrder, isSnoozed, loadIdeas, takenInOrder, syncDoneIdeas, openIdeas, isPaused, pausedTopics } from './ideas.js';
 import { loadFindings, newFindings } from './findings.js';
+import { readVerdicts, verdictLine } from './verdicts.js';
 
 export function isMcflyProject(p) { return exists(p.config); }
 
@@ -51,10 +52,12 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   // 0.21.0 (F30, F35): порядок — по приоритету с учётом строк «после <изменение>» в планах
   const ordered = dependencyOrder(work, changes);
   L.push('', `Одобренные изменения с открытыми задачами (${work.length}):`);
+  const verdicts = readVerdicts(p);
   for (const { change: c, after, blockedBy, mutual } of ordered) {
+    const checked = verdictLine(p, c.name, verdicts);
     const onBranch = branchProgress(p.projectDir, c.name);
     const deps = [after.length ? `после ${after.join(', ')}` : '', mutual.length ? `не параллельно с ${mutual.join(', ')} (планы ссылаются друг на друга, порядок по приоритету)` : '', blockedBy.length ? `НЕ БРАТЬ: план требует ещё не одобренного ${blockedBy.join(', ')}` : ''].filter(Boolean).join('; ');
-    L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${deps ? ` — ${deps}` : ''}${c.mcfly.plan_code?.length ? ` — код в коммите плана уже в main (${c.mcfly.plan_code.join(', ')}): передай ревьюеру, он проверяет и его` : ''}`);
+    L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${checked ? `; ${checked}` : ''}${deps ? ` — ${deps}` : ''}${c.mcfly.plan_code?.length ? ` — код в коммите плана уже в main (${c.mcfly.plan_code.join(', ')}): передай ревьюеру, он проверяет и его` : ''}`);
   }
   const pend = pendingApprovals(changes);
   // 0.28.1 (F15): возвращённые владельцу планы и сжатия требований в запас планов по взятым пунктам не идут

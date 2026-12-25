@@ -16,6 +16,7 @@ import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestio
 import { branchProgress, commitPaths, planCodeFiles } from './git.js';
 import { oversizeInChange, condenseCheck } from './specs.js';
 import { listChanges, requestApproval, markPlanCode, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
+import { checkVerdict, printVerdict } from './verdicts.js';
 import { appendMetric, readMetrics, aggregate, formatEvents } from './metrics.js';
 import { createTelegram, extractMessages } from './telegram.js';
 import * as schedule from './schedule.js';
@@ -86,6 +87,8 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   shift start <изменение> | shift merge           дневная работа в ветке shift/<изменение>-… и её слияние в change/<изменение>
   shift write [--file <путь>] | shift auto [--kind day|night]   записать передачу смены / показать авто-передачу
   metric add --key <k> [--value <n>] [--change <имя>] | metric
+  verdict add --change <имя> --role tester|reviewer|user --verdict ok|return --commit <sha> [--note <причина возврата>]
+                                                  вердикт проверки на коммите ветки: следующий прогон не проверяет его заново
   telegram pair                                   привязать чат (отправьте боту любое сообщение)
   schedule install|remove|status [--dry-run]      задания launchd: ночные прогоны и сводка
   action list | trust | run <id> [--yes]          действия владельца из раздела actions: список, подтверждение раздела
@@ -117,6 +120,7 @@ export async function main(argv) {
     now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
+    role: { type: 'string' }, verdict: { type: 'string' }, commit: { type: 'string' },
     change: { type: 'string' }, file: { type: 'string' }, kind: { type: 'string' }, quiet: { type: 'boolean' }, retry: { type: 'boolean' }, part: { type: 'boolean' }, probe: { type: 'boolean' }, once: { type: 'boolean' }, priority: { type: 'string' }, until: { type: 'string' }, yes: { type: 'boolean' }, idea: { type: 'string' }, title: { type: 'string' }, benefit: { type: 'string' }, how: { type: 'string' }, source: { type: 'string' }, ref: { type: 'string' }, size: { type: 'string' }, 'needs-owner': { type: 'string' }, 'new-arguments': { type: 'string' }, differs: { type: 'string' }, status: { type: 'string' }, evidence: { type: 'string' }, followup: { type: 'string' }, ticket: { type: 'string' }, help: { type: 'boolean', short: 'h' }, short: { type: 'boolean' }, like: { type: 'string' }, condense: { type: 'string' }, archived: { type: 'boolean' }, days: { type: 'string' }, paused: { type: 'boolean' }, topic: { type: 'string' } } });
   const [cmd, sub, ...rest] = positionals;
   const givenDir = path.resolve(values.project || process.env.MCFLY_PROJECT_DIR || process.cwd());
@@ -536,6 +540,12 @@ export async function main(argv) {
         appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: values.key, value: values.value ? Number(values.value) : 1, change: values.change || '' }); log(`метрика ${values.key} записана`); return 0;
       }
       log(JSON.stringify(aggregate(readMetrics(p)), null, 2)); return 0;
+    }
+    case 'verdict': {
+      if (sub !== 'add') break;
+      const r = checkVerdict(p, { change: values.change, role: values.role, verdict: values.verdict, commit: values.commit, note: values.note, runId: runIdEnv }, now);
+      if (r.error) { console.error(r.error); return 1; }
+      log(printVerdict(r.rec)); return 0; // в файл пишет прогон, увидев этот ответ в потоке (verdicts.js, verdictWatch)
     }
     case 'telegram': {
       if (sub !== 'pair') break;

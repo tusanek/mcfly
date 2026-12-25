@@ -1,6 +1,6 @@
 # src: код CLI mcfly
 
-Вход: cli.js (разбор команд: run, summary, answers, status, ideas, finding, question, approval, metric, telegram, action, remind, schedule, video, worktree). Тесты к модулю: test/<модуль>.test.js (нет отдельных тестов у action-config, chain, notices, state).
+Вход: cli.js (разбор команд: run, summary, answers, status, ideas, finding, question, approval, metric, verdict, telegram, action, remind, schedule, video, worktree). Тесты к модулю: test/<модуль>.test.js (нет отдельных тестов у action-config, chain, notices, state).
 
 ## Прогон
 - runner.js - прогон: лок, запись прогона, коммит служебных файлов, запасная сводка, уведомления в Telegram, передача смены на ночь.
@@ -34,6 +34,7 @@
 
 ## Работа и решения
 - approvals.js - изменения OpenSpec: одобрение, приоритет, пауза, сроки.
+- verdicts.js - вердикты тестировщика, ревьюера и пользователя на коммите ветки: запись, строка для контекста лида.
 - questions.js - вопросы владельцу (Qn): создание, ответ, просрочка.
 - ideas.js - список предложений mcfly/ideas.yaml.
 - findings.js - находки для доработки самого mcfly: mcfly/findings.yaml, запись одобренного в общий ящик.
@@ -51,5 +52,5 @@
 - state.js - пути и файл состояния.
 - init.js - `mcfly init`: шаблоны, settings, .gitignore, проверка ветки main.
 - doctor.js - `mcfly doctor`: проверка установки и авторизации.
-- power.js - питание Mac для doctor: сон от сети (pmset), работа от аккумулятора, закрытая крышка.
+- power.js - питание Mac: сон от сети (pmset), аккумулятор, крышка — для doctor и старта прогона; минуты сна по журналу системы; сторож сна во время прогона.
 - util.js - файлы, даты, блокировка файла и мелкие помощники.

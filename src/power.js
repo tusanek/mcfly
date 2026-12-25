@@ -62,6 +62,31 @@ export function readPower({ run = runCmd } = {}) {
   };
 }
 
+/** 0.30.1 (F102): ноутбук на аккумуляторе с закрытой крышкой спит, `caffeinate` его не держит. Чего узнать не удалось — не помеха. */
+export const willSleep = ({ onBattery, lidClosed }) => onBattery === true && lidClosed === true;
+
+const SLEEP_GAP_MS = 3 * 60_000;
+/**
+ * 0.30.1 (F102): сторож сна на время прогона. tick() зовут раз в полминуты; разрыв между вызовами от трёх минут — Mac спал
+ * (короче бывает от нагрузки). Набралось limitMs — причина остановки, если Mac не на зарядке с открытой крышкой: тогда он уже
+ * не уснёт, и прогон продолжается. Питание читаем только после нового сна.
+ */
+export function sleepWatch({ limitMs = 30 * 60_000, clock = Date.now, readPower: power = readPower } = {}) {
+  let last = clock(); let total = 0; let reason = null;
+  return {
+    tick() {
+      const now = clock(); const gap = now - last; last = now;
+      if (reason || gap < SLEEP_GAP_MS) return reason;
+      total += gap;
+      if (total < limitMs) return null;
+      const { onBattery, lidClosed } = power();
+      if (onBattery === false && lidClosed !== true) return null;
+      reason = [`Mac спит: проспал ${Math.round(total / 60_000)} мин за прогон`, onBattery ? 'питание от аккумулятора' : '', lidClosed ? 'крышка закрыта' : ''].filter(Boolean).join(', ');
+      return reason;
+    },
+  };
+}
+
 /** Проверки для `mcfly doctor`: [{ ok, label, hint }]. О том, чего узнать не удалось, молчим. */
 export function powerChecks({ acSleep, battSleep, onBattery, lidClosed }) {
   const checks = [];

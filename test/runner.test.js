@@ -515,3 +515,58 @@ test('0.29.12 (F94): заглушка Purpose после архивации на
   assert.deepEqual(v.failed, ['спецификация app-backup (заглушка Purpose после архивации — заполнить)', 'спецификация app-core']);
   assert.match(validateNote({ available: true, ...v }), /заглушка Purpose после архивации/);
 });
+
+const LAPTOP = { battery: "Now drawing from 'Battery Power'\n", ac: "Now drawing from 'AC Power'\n" };
+const fakePower = ({ source = 'battery', lid = 'Yes' } = {}) => (bin, args) => (bin === 'ioreg' ? `"AppleClamshellState" = ${lid}\n` : args[1] === 'batt' ? LAPTOP[source] : '');
+const onMac = { skip: process.platform !== 'darwin' };
+
+test('0.30.1 (F102): на аккумуляторе с закрытой крышкой прогон не стартует — запись, сообщение, лок снят', onMac, async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const { envFile } = fakeClaude(dir, { lines: [resultEvent()] }); const sent = [];
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, notify: async (t) => { sent.push(t); }, powerRun: fakePower() });
+  assert.equal(r.status, 'missed'); assert.equal(fs.existsSync(envFile), false, 'claude не запускался');
+  assert.match(readMetrics(p).at(-1).note, /аккумулятор.*крышк/);
+  assert.equal(sent.length, 1); assert.match(sent[0], /не запущен.*аккумулятора.*крышк.*Подключите зарядку/);
+  assert.equal(fs.existsSync(p.lock), false);
+});
+test('0.30.1 (F102): аккумулятор с открытой крышкой и закрытая крышка на зарядке старту не мешают', onMac, async () => {
+  for (const power of [{ lid: 'No' }, { source: 'ac' }]) {
+    const dir = bareProject(); fakeClaude(dir, { lines: [resultEvent()] });
+    assert.equal((await run({ projectDir: dir, mode: 'day', log: () => {}, notify: async () => {}, powerRun: fakePower(power) })).status, 'ok');
+  }
+});
+test('0.30.1 (F102): Mac проспал полчаса — прогон остановлен, повтора нет, итог просит зарядку', onMac, async () => {
+  const dir = bareProject(); const p = paths(dir);
+  const { script } = fakeClaude(dir, { lines: [] });
+  fs.writeFileSync(script, '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 });
+  let shift = 0; const clock = () => Date.now() + (shift += 16 * 60_000); // каждая проверка — после 16 минут сна
+  const sent = []; const attempts = [];
+  const r = await run({ projectDir: dir, mode: 'day', log: () => {}, sleep: async () => {}, notify: async (t) => { sent.push(t); }, beforeAttempt: (n) => attempts.push(n),
+    powerRun: fakePower({ lid: 'No' }), sleepGuard: { clock, intervalMs: 20 } });
+  const rec = readRecord(p, r.id);
+  assert.equal(rec.status, 'timeout'); assert.equal(rec.stopped_asleep, true); assert.deepEqual(attempts, [1]);
+  assert.ok(rec.duration_ms < 15_000, 'не ждёт конца лимита');
+  assert.match(rec.note, /Mac спит: проспал \d+ мин/);
+  assert.match(sent[0], /остановлен через .*: Mac спал.*Подключите зарядку и откройте крышку/); assert.doesNotMatch(sent[0], /не уложил/);
+});
+
+test('0.30.3 (F104): ночной слот ждёт, пока соседний прогон снимет блокировку, и состоится', async () => {
+  const dir = bareProject(); const p = paths(dir); const other = liveProcess(true);
+  try {
+    fakeClaude(dir, { lines: [resultEvent()] }); lockBy(p, other.pid); let waits = 0;
+    const r = await run({ projectDir: dir, mode: 'night', now: new Date(2026, 8, 29, 0, 5), log: () => {}, notify: async () => {}, powerRun: () => null,
+      sleep: async () => { if (++waits === 3) fs.unlinkSync(p.lock); } });
+    assert.equal(r.status, 'ok'); assert.equal(waits, 3);
+    assert.equal(readMetrics(p).filter((x) => x.status === 'locked').length, 0);
+  } finally { other.kill(); }
+});
+test('0.30.3 (F104): блокировку не сняли за две минуты — «шёл другой прогон»; дневной запуск не ждёт', async () => {
+  const dir = bareProject(); const p = paths(dir); const other = liveProcess(true);
+  try {
+    fakeClaude(dir, { lines: [resultEvent()] }); lockBy(p, other.pid); let waited = 0;
+    const go = (mode, dryRun = false) => run({ projectDir: dir, mode, dryRun, now: new Date(2026, 8, 29, 0, 5), log: () => {}, powerRun: () => null, sleep: async (ms) => { waited += ms; } });
+    assert.equal((await go('night')).status, 'locked'); assert.equal(waited, 120_000);
+    waited = 0; assert.equal((await go('day')).status, 'locked'); assert.equal((await go('night', true)).status, 'locked'); assert.equal(waited, 0);
+    assert.ok(fs.existsSync(p.lock));
+  } finally { other.kill(); }
+});
