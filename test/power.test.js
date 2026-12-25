@@ -85,3 +85,19 @@ test('0.29.15 (F97): время сна Mac по журналу pmset — тол�
   assert.equal(min('05:30:00', '06:00:00'), 0);
   assert.equal(parseSleepLog(null, 0, Date.now()), 0, 'журнал не прочитан');
 });
+
+test('0.30.1 (F102): sleepWatch — разрывы между проверками складываются в сон, на 30-й минуте на аккумуляторе называет причину', async () => {
+  const { sleepWatch } = await import('../src/power.js');
+  const make = (power) => { let now = 0; const w = sleepWatch({ clock: () => now, readPower: () => power }); return { w, after: (min) => { now += min * 60_000; return w.tick(); } }; };
+  const batt = make({ onBattery: true, lidClosed: true });
+  assert.equal(batt.after(0.5), null, 'обычный шаг проверки — не сон');
+  assert.equal(batt.after(16), null, '16 минут — ещё не предел');
+  assert.match(batt.after(16), /^Mac спит: проспал 3[12] мин за прогон, питание от аккумулятора/);
+  assert.match(batt.w.tick(), /^Mac спит/, 'решение не отменяется');
+  const plugged = make({ onBattery: false, lidClosed: false });
+  assert.equal(plugged.after(60), null, 'зарядку подключили и крышку открыли — прогон продолжается');
+  assert.match(make({ onBattery: false, lidClosed: true }).after(60), /крышка закрыта/);
+  assert.match(make({ onBattery: null, lidClosed: null }).after(60), /^Mac спит/, 'питание не узнали, но сон доказан');
+  const slow = make({ onBattery: true, lidClosed: true });
+  for (let i = 0; i < 200; i++) assert.equal(slow.after(1), null, 'задержки проверки под нагрузкой — не сон');
+});
