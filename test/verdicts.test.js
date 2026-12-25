@@ -128,6 +128,14 @@ test('0.30.2 (F103): файл вердиктов подменён ссылкой
     assert.equal(r.status, 'ok', kind); assert.equal(fs.readFileSync(alien, 'utf8'), 'моё\n');
     assert.ok(fs.existsSync(path.join(p.runs, r.id, 'result.json')), 'учёт прогона выполнен');
     assert.match(eventsOf(p, r.id), /verdicts\.jsonl/);
-    if (kind === 'link') { assert.equal(fs.lstatSync(p.verdicts).isSymbolicLink(), false); assert.deepEqual(readVerdicts(p).map((v) => v.role), ['user']); }
+    if (kind === 'link') { assert.equal(fs.lstatSync(p.verdicts).isSymbolicLink(), false); assert.deepEqual(readVerdicts(p).map((v) => v.role), ['user', 'tester']); }
   }
+});
+test('0.30.2 (F103): файл вердиктов — ссылка ещё до прогона: чужое содержимое не читается ни в контекст, ни в файл', async () => {
+  const { dir, p, tip, line } = project();
+  const alien = path.join(dir, '..', `${path.basename(dir)}-alien.jsonl`); const text = JSON.stringify({ change: 'demo', role: 'reviewer', verdict: 'ok', commit: tip }) + '\n';
+  fs.writeFileSync(alien, text); fs.symlinkSync(alien, p.verdicts);
+  assert.equal(readVerdicts(p).length, 0); assert.doesNotMatch(line(), /одобрено/);
+  record(p, 'tester', 'ok', tip);
+  assert.equal(fs.readFileSync(alien, 'utf8'), text, 'чужой файл цел'); assert.deepEqual(readVerdicts(p).map((v) => v.role), ['tester']);
 });

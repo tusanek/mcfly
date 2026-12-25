@@ -1,6 +1,5 @@
-import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { appendText, readText, writeOwn, truncate } from './util.js';
+import { readOwn, writeOwn, truncate } from './util.js';
 
 /**
  * 0.30.2 (F103): вердикты проверки вместе с коммитом, к которому относятся, — mcfly/verdicts.jsonl. Раньше они жили только
@@ -18,7 +17,7 @@ const git = (dir, args) => { const r = spawnSync('git', args, { cwd: dir, encodi
 const tipOf = (dir, change) => git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/change/${change}`]);
 
 export function readVerdicts(p) {
-  return readText(p.verdicts, '').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  return readOwn(p.verdicts).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 }
 
 /** Проверяет вердикт роли на коммит ветки change/<имя>: { rec } или { error }. */
@@ -34,13 +33,10 @@ export function checkVerdict(p, { change, role, verdict, commit, note = '', runI
   const rec = { at: now.toISOString(), run_id: runId, change, role, verdict, commit: sha, ...(note ? { note: truncate(String(note).replace(/\s+/g, ' ').trim(), 300) } : {}) };
   return { rec };
 }
-/** Обычный файл без второй ссылки (или его ещё нет): по подставной ссылке не пишем. */
-const plainFile = (f) => { const st = fs.lstatSync(f, { throwIfNoEntry: false }); return !st || (st.isFile() && st.nlink === 1); };
-/** Проверяет и записывает; зовёт только прогон. */
+/** Проверяет и записывает; зовёт только прогон — он один и пишет, поэтому файл переписываем целиком и не по ссылке (writeOwn). */
 export function addVerdict(p, input, now) {
   const r = checkVerdict(p, input, now);
-  if (r.rec && !plainFile(p.verdicts)) return { error: 'mcfly/verdicts.jsonl подменён' };
-  if (r.rec) appendText(p.verdicts, JSON.stringify(r.rec) + '\n');
+  if (r.rec) writeOwn(p.verdicts, readOwn(p.verdicts) + JSON.stringify(r.rec) + '\n');
   return r;
 }
 
@@ -60,7 +56,7 @@ function parsePrinted(line) {
  * иначе — warn. finish(): строки, появившиеся в файле мимо прогона, убирает — файл доступен командам участников.
  */
 export function verdictWatch(p, { runId, warn = () => {} }) {
-  const calls = new Map(); let known = readText(p.verdicts, '');
+  const calls = new Map(); let known = readOwn(p.verdicts);
   const take = (ev, c) => {
     const alone = calls.get(c.tool_use_id); calls.delete(c.tool_use_id);
     const said = resultText(c.content).split('\n').filter((l) => l.startsWith(PRINT));
@@ -85,7 +81,7 @@ export function verdictWatch(p, { runId, warn = () => {} }) {
     },
     finish() {
       try {
-        if (plainFile(p.verdicts) && readText(p.verdicts, '') === known) return;
+        if (readOwn(p.verdicts) === known) return;
         writeOwn(p.verdicts, known);
         warn('mcfly/verdicts.jsonl меняли мимо прогона — оставлены только вердикты, принятые прогоном');
       } catch (e) { warn(`mcfly/verdicts.jsonl не восстановлен: ${e.message}`); } // учёт прогона важнее
