@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { appendText, readText, writeText, truncate } from './util.js';
+import { appendText, readText, writeOwn, truncate } from './util.js';
 
 /**
  * 0.30.2 (F103): вердикты проверки вместе с коммитом, к которому относятся, — mcfly/verdicts.jsonl. Раньше они жили только
@@ -33,9 +34,12 @@ export function checkVerdict(p, { change, role, verdict, commit, note = '', runI
   const rec = { at: now.toISOString(), run_id: runId, change, role, verdict, commit: sha, ...(note ? { note: truncate(String(note).replace(/\s+/g, ' ').trim(), 300) } : {}) };
   return { rec };
 }
+/** Обычный файл без второй ссылки (или его ещё нет): по подставной ссылке не пишем. */
+const plainFile = (f) => { const st = fs.lstatSync(f, { throwIfNoEntry: false }); return !st || (st.isFile() && st.nlink === 1); };
 /** Проверяет и записывает; зовёт только прогон. */
 export function addVerdict(p, input, now) {
   const r = checkVerdict(p, input, now);
+  if (r.rec && !plainFile(p.verdicts)) return { error: 'mcfly/verdicts.jsonl подменён' };
   if (r.rec) appendText(p.verdicts, JSON.stringify(r.rec) + '\n');
   return r;
 }
@@ -80,8 +84,11 @@ export function verdictWatch(p, { runId, warn = () => {} }) {
       } catch (e) { warn(`вердикт не разобран: ${e.message}`); } // поток не должен ронять прогон
     },
     finish() {
-      if (readText(p.verdicts, '') === known) return;
-      writeText(p.verdicts, known); warn('mcfly/verdicts.jsonl меняли мимо прогона — оставлены только вердикты, принятые прогоном');
+      try {
+        if (plainFile(p.verdicts) && readText(p.verdicts, '') === known) return;
+        writeOwn(p.verdicts, known);
+        warn('mcfly/verdicts.jsonl меняли мимо прогона — оставлены только вердикты, принятые прогоном');
+      } catch (e) { warn(`mcfly/verdicts.jsonl не восстановлен: ${e.message}`); } // учёт прогона важнее
     },
   };
 }

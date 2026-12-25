@@ -117,3 +117,17 @@ test('0.30.2 (F103): строки, дописанные в файл мимо п�
   assert.deepEqual(readVerdicts(p).map((v) => v.role), ['user', 'tester']); assert.match(eventsOf(p, r.id), /verdicts\.jsonl.*мимо/);
   assert.ok(JSON.parse(fs.readFileSync('templates/settings.json', 'utf8')).permissions.deny.includes('Edit(//**/mcfly/verdicts.jsonl)'));
 });
+test('0.30.2 (F103): файл вердиктов подменён ссылкой или каталогом — чужой файл цел, прогон записан', async () => {
+  for (const kind of ['link', 'dir']) {
+    const { dir, p, tip } = project(); record(p, 'user', 'ok', tip);
+    const alien = path.join(dir, '..', `${path.basename(dir)}-alien.txt`); fs.writeFileSync(alien, 'моё\n');
+    const { script } = fakeClaude(dir, { lines: [...call(1, 'mcfly:tester', `mcfly verdict add --change demo --role tester --verdict ok --commit ${tip}`, add(dir, 'tester', 'ok', tip).stdout), RESULT] });
+    const swap = kind === 'link' ? `ln -s "${alien}" "${p.verdicts}"` : `mkdir "${p.verdicts}"`;
+    fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('#!/bin/sh\n', `#!/bin/sh\nrm "${p.verdicts}"; ${swap}\n`));
+    const r = await day(dir);
+    assert.equal(r.status, 'ok', kind); assert.equal(fs.readFileSync(alien, 'utf8'), 'моё\n');
+    assert.ok(fs.existsSync(path.join(p.runs, r.id, 'result.json')), 'учёт прогона выполнен');
+    assert.match(eventsOf(p, r.id), /verdicts\.jsonl/);
+    if (kind === 'link') { assert.equal(fs.lstatSync(p.verdicts).isSymbolicLink(), false); assert.deepEqual(readVerdicts(p).map((v) => v.role), ['user']); }
+  }
+});
