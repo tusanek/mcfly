@@ -231,6 +231,7 @@ export function spawnAction(projectDir, kind, id, ticket) {
 export function runCommand(command, { cwd, timeoutMs, logFile = null, env = process.env, onLine = () => {} }) {
   return new Promise((resolve) => {
     const out = logFile ? fs.createWriteStream(logFile, { flags: 'a' }) : null;
+    out?.on('error', () => {}); // журнал не открылся — итог действия важнее
     const child = spawn('bash', ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const lines = []; let marked = 0; let timedOut = false; let buf = { out: '', err: '' };
     const push = (line) => {
@@ -254,8 +255,8 @@ export function runCommand(command, { cwd, timeoutMs, logFile = null, env = proc
       // bash умер от SIGTERM, а потомок мог его проигнорировать: добиваем всю группу сразу, не дожидаясь таймера
       if (timedOut) kill('SIGKILL');
       for (const k of ['out', 'err']) if (buf[k]) push(buf[k]);
-      out?.end();
-      resolve({ code, timedOut, lines });
+      const done = () => resolve({ code, timedOut, lines });
+      if (out) out.end(done); else done(); // дождаться диска: журнал читают сразу после ответа
     });
   });
 }

@@ -155,3 +155,50 @@ test('0.30.2 (F103): канал (FIFO) на месте файла не подв�
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' });
   assert.equal(r.stdout.trim(), '0', 'чтение зависло');
 });
+
+/** Коммит в change/demo: меняет файлы и возвращается на main. */
+function onBranch(dir, files) {
+  git(dir, 'checkout', '-q', 'change/demo');
+  for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
+  git(dir, 'add', ...Object.keys(files)); git(dir, 'commit', '-q', '-m', 'после вердикта'); git(dir, 'checkout', '-q', 'main');
+  return git(dir, 'rev-parse', 'change/demo');
+}
+const TASKS = 'openspec/changes/demo/tasks.md';
+/** Ветка demo, где вторая задача открыта, и вердикт ревьюера на ней. */
+function reviewed(verdict = 'ok', note) {
+  const x = project(); const tip = onBranch(x.dir, { [TASKS]: '- [x] первая\n- [ ] полный набор зелёный\n' });
+  record(x.p, 'reviewer', verdict, tip, note);
+  return { ...x, tip };
+}
+test('0.30.6 (F92): после вердикта в ветке только отмечена задача — вердикт действует', () => {
+  const { dir, line } = reviewed();
+  const tip = onBranch(dir, { [TASKS]: '- [x] первая\n- [x] полный набор зелёный\n' });
+  assert.match(line(), new RegExp(`вердикты на последнем коммите ${tip.slice(0, 7)} \\(после проверки менялись только отметки в tasks\\.md\\): ревьюер — одобрено`));
+});
+test('0.30.6 (F92): возврат тоже переживает отметку задачи', () => {
+  const { dir, line } = reviewed('return', 'пустой список');
+  onBranch(dir, { [TASKS]: '- [x] первая\n- [x] полный набор зелёный\n' });
+  assert.match(line(), /ревьюер — возврат \(пустой список\)/);
+});
+test('0.30.6 (F92): любая другая правка после вердикта его снимает', () => {
+  const done = '- [x] первая\n- [x] полный набор зелёный\n';
+  for (const [name, files] of Object.entries({
+    'код вместе с отметкой': { [TASKS]: done, 'src/a.js': '1\n' },
+    'другой текст задачи': { [TASKS]: '- [x] первая\n- [x] набор не нужен\n' },
+    'новая задача': { [TASKS]: `${done}- [ ] третья\n` },
+    'отметка снята': { [TASKS]: '- [ ] первая\n- [ ] полный набор зелёный\n' },
+    'tasks.md другого изменения': { 'openspec/changes/other/tasks.md': '- [x] чужая\n' },
+  })) {
+    const { dir, line } = reviewed(); onBranch(dir, files);
+    assert.doesNotMatch(line(), /одобрено|повторно не проверяй/, name);
+  }
+});
+test('0.30.6 (F92): действует последний вердикт роли — прежнее «одобрено» после возврата не всплывает', () => {
+  const { dir, p, line } = reviewed();
+  const code = onBranch(dir, { 'src/a.js': '1\n' }); record(p, 'reviewer', 'return', code, 'ошибка');
+  git(dir, 'checkout', '-q', 'change/demo'); git(dir, 'rm', '-q', 'src/a.js'); git(dir, 'commit', '-q', '-m', 'откат'); git(dir, 'checkout', '-q', 'main');
+  assert.doesNotMatch(line(), /ревьюер —/);
+});
+test('0.30.6 (F92): лид знает, что отметка в tasks.md — не новый круг проверки', () => {
+  for (const f of ['prompts/run.md', 'skills/mcfly-process/SKILL.md']) assert.match(fs.readFileSync(path.resolve(f), 'utf8'), /только отметк[аи] `\[x\]` в tasks\.md/, f);
+});

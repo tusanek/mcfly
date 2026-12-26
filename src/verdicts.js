@@ -91,13 +91,32 @@ export function verdictWatch(p, { runId, warn = () => {} }) {
   };
 }
 
-/** Строка для контекста лида: последние вердикты ролей на последнем коммите ветки; нет их — пустая строка. */
+const DONE_MARK = /^(\s*[-*+] )\[[xX]\]/;
+/**
+ * 0.30.6 (F92): между проверенным коммитом и концом ветки поставлены только отметки «[x]» в tasks.md этого изменения.
+ * Последнюю задачу («полный набор зелёный») отмечают после проверки, и из-за одной галочки ревью шло заново.
+ * Любая другая разница — код, текст задачи, снятая отметка — вердикт снимает.
+ */
+function onlyMarks(dir, change, from, tip) {
+  const file = `openspec/changes/${change}/tasks.md`;
+  if (git(dir, ['merge-base', '--is-ancestor', from, tip]) === null) return false;
+  if (git(dir, ['diff-tree', '-r', '--name-only', '--no-renames', '--ignore-submodules=none', from, tip]) !== file) return false;
+  const [a, b] = [from, tip].map((c) => git(dir, ['show', `${c}:${file}`])?.split('\n'));
+  return Boolean(a && b) && a.length === b.length && b.every((l, i) => l === a[i] || (DONE_MARK.test(l) && l.replace(DONE_MARK, '$1[ ]') === a[i]));
+}
+
+/** Строка для контекста лида: последние вердикты ролей, действующие на последнем коммите ветки; нет их — пустая строка. */
 export function verdictLine(p, change, all = readVerdicts(p)) {
   const mine = all.filter((v) => v.change === change);
   const tip = mine.length ? tipOf(p.projectDir, change) : null;
   if (!tip) return '';
-  const last = new Map(mine.filter((v) => v.commit === tip && Object.hasOwn(VERDICT_ROLES, v.role)).map((v) => [v.role, v]));
+  const last = new Map(mine.filter((v) => Object.hasOwn(VERDICT_ROLES, v.role)).map((v) => [v.role, v]));
+  let marks = false;
+  for (const [role, v] of last) {
+    if (v.commit === tip) continue;
+    if (/^[0-9a-f]{40,64}$/.test(v.commit) && onlyMarks(p.projectDir, change, v.commit, tip)) marks = true; else last.delete(role);
+  }
   const said = Object.entries(VERDICT_ROLES).filter(([role]) => last.has(role))
     .map(([role, r]) => { const v = last.get(role); return `${r.label} — ${v.verdict === 'ok' ? r.ok : `возврат${v.note ? ` (${v.note})` : ''}`}`; });
-  return said.length ? `вердикты на последнем коммите ${tip.slice(0, 7)}: ${said.join(', ')} — эти роли на нём повторно не проверяй` : '';
+  return said.length ? `вердикты на последнем коммите ${tip.slice(0, 7)}${marks ? ' (после проверки менялись только отметки в tasks.md)' : ''}: ${said.join(', ')} — эти роли на нём повторно не проверяй` : '';
 }

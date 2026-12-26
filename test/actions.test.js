@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { parseConfig } from '../src/config.js';
 import { paths } from '../src/state.js';
@@ -14,7 +15,7 @@ import { buildContext } from '../src/context.js';
 import { sendView, mainKeyboard, botCommands, BOT_COMMANDS } from '../src/overview.js';
 import { noticesPath } from '../src/notices.js';
 import {
-  actionErrors, getAction, issueCode, takeCode, CODE_TTL_MS, handleActionMessage, execAction, prepareAction,
+  runCommand, actionErrors, getAction, issueCode, takeCode, CODE_TTL_MS, handleActionMessage, execAction, prepareAction,
   acquireActionLock, releaseActionLock, currentAction, resultLines, offerKeyboard, actionLockPath,
   trustActions, isTrusted, actionsDigest, issueTicket, takeTicket, actionCommandLines,
 } from '../src/actions.js';
@@ -426,4 +427,16 @@ test('0.8.2: action list и trust показывают after — владеле�
   const c = withActions({ deploy: { title: '🚀 Выкатить', run: 'd', offer: 'exit 0' }, ev: { title: '🧪 Eval', run: 'e', prepare: 'p', after: 'deploy' } });
   assert.equal(actionCommandLines(getAction(c, 'ev'), c), '  run: e\n  prepare: p\n  after: deploy — перед «Да» предупредит, если сначала нужно «🚀 Выкатить»');
   assert.equal(actionCommandLines(getAction(c, 'deploy'), c), '  run: d\n  offer: exit 0');
+});
+
+test('0.30.8: ответ об итоге ждёт, пока журнал допишется на диск', async (t) => {
+  let saved = '';
+  // медленный диск: каждая запись занимает 50 мс
+  t.mock.method(fs, 'createWriteStream', () => new Writable({ write(chunk, _enc, cb) { setTimeout(() => { saved += chunk; cb(); }, 50); } }));
+  await runCommand('echo начало; sleep 0.02; echo конец', { cwd: tmpDir(), timeoutMs: 30_000, logFile: 'a.log' });
+  assert.equal(saved, 'начало\nконец\n');
+});
+test('0.30.8: журнал не открылся — действие всё равно отвечает итогом', async () => {
+  const r = await runCommand('echo готово', { cwd: tmpDir(), timeoutMs: 30_000, logFile: path.join(tmpDir(), 'нет', 'a.log') });
+  assert.equal(r.code, 0); assert.deepEqual(r.lines, ['готово']);
 });
