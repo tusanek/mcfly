@@ -123,7 +123,9 @@ export function finishIdeas(p, cfg, info = {}) {
     const before = JSON.stringify(d.ideas); // 0.18.8: пункт частями возвращается во взятые — это тоже изменение
     const done = syncDoneIdeas(d, p.openspecChanges);
     // 0.11.0: сделанный пункт бэклога владельца отмечается в mcfly/goals.md (info.goals — тексты отмеченных пунктов)
-    info.goals = tickGoals(p, d.ideas.filter((x) => x.status === 'done' && x.source === 'owner-backlog' && !x.goal_checked));
+    // 0.30.7 (F93): info.goals_owner — сделанные пункты, которые отмечает только владелец
+    info.goals_owner = [];
+    info.goals = tickGoals(p, d.ideas.filter((x) => x.status === 'done' && x.source === 'owner-backlog' && !x.goal_checked), info.goals_owner);
     if (done.length || info.goals.length || JSON.stringify(d.ideas) !== before) saveIdeas(p, d);
     // 0.27.0 (F77): решённые пункты старше ideas.archive_days — в mcfly/ideas-archive.yaml, список не растёт без конца
     try { info.archived = archiveIdeas(p, d, cfg.ideas.archive_days ?? 0).length; } catch { info.archived = 0; }
@@ -316,6 +318,7 @@ export function finishMessage(cfg, record, p) {
     if (plain) lines.push('', plain);
     if (fast.length) lines.push('', `⚡ Без вашего одобрения${undo.length ? ' (отменить — кнопка «↩ Вернуть» ниже)' : ''}:`, ...fast);
     if (record.goals_checked?.length) lines.push('', `🎯 Отмечено в целях: ${record.goals_checked.map((t) => truncate(t, 120)).join('; ')}`);
+    if (record.goals_owner?.length) lines.push('', `🎯 Сделано командой, галочку в целях ставите вы: ${record.goals_owner.map((t) => truncate(t, 120)).join('; ')}`);
     if (need.length) lines.push('', 'Нужно от вас:', ...bullets(need, NEED_MAX));
     if (decide.length) lines.push('', 'Решить:', ...decide);
     lines.push('', next);
@@ -552,6 +555,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     // До записи прогона: отмеченные в целях пункты попадают в запись и в итог.
     const ideaInfo = {}; finishIdeas(p, cfg, ideaInfo);
     if (ideaInfo.goals?.length) record.goals_checked = ideaInfo.goals;
+    if (ideaInfo.goals_owner?.length) record.goals_owner = ideaInfo.goals_owner;
     recordRun(p, record);
     // Последний слот ночи: репортёр не оставил ночную передачу — собрать по фактам.
     if (lastSlot) ensureNightHandoff(p, now);

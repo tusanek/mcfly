@@ -13,7 +13,7 @@ import { cardFeed, renderCard } from '../src/cards.js';
 import { sendSamples, viewOf, statusView, helpView } from '../src/overview.js';
 import { tickGoals } from '../src/goals.js';
 import { loadIdeas, saveIdeas, addIdea, transitionIdea } from '../src/ideas.js';
-import { loadQuestions, addQuestion, saveQuestions } from '../src/questions.js';
+import { loadQuestions, addQuestion, saveQuestions, expireQuestions } from '../src/questions.js';
 import { loadFindings, saveFindings, addFinding, decideFinding, findingsEmpty, pendingFindings, inboxPath, inboxProblem, mcflyVersion } from '../src/findings.js';
 import { parseMessage, applyMessages } from '../src/answers.js';
 import { callbackText } from '../src/telegram.js';
@@ -301,4 +301,40 @@ test('F64: итог прогона со многими вопросами не �
   const parts = chunk(text);
   assert.ok(parts.length > 1 && parts.every((x) => x.length <= 4000));
   assert.equal(parts.join('\n'), text);
+});
+
+/** Проект с целями и сделанными пунктами бэклога владельца. */
+function goalsProject(goals, titles) {
+  const dir = bareProject(); const p = paths(dir); const file = path.join(dir, 'mcfly', 'goals.md'); fs.writeFileSync(file, goals);
+  const d = loadIdeas(p);
+  titles.forEach((title, i) => { addIdea(d, { title, benefit: 'y', source: 'owner-backlog', size: 'M' }); const id = `I${i + 1}`; transitionIdea(d, id, 'taken', { actor: 'bot' }); transitionIdea(d, id, 'planned', { actor: 'team', change: `gone-${i}` }); });
+  saveIdeas(p, d);
+  return { p, read: () => fs.readFileSync(file, 'utf8'), finish: () => { const info = {}; finishIdeas(p, cfg, info); return info; } };
+}
+test('0.30.7 (F93): пункт с пометкой «отмечает владелец» сам не отмечается, соседний — отмечается', () => {
+  const goals = '- [ ] Копия данных каждый день (отмечает владелец)\n- [ ] Восстановление из копии (отмечает только владелец)\n- [ ] Экран «Сегодня» с отметками\n';
+  const x = goalsProject(goals, ['Копия данных каждый день', 'Восстановление из копии', 'Экран «Сегодня» с отметками']);
+  const info = x.finish();
+  assert.equal(x.read(), goals.replace('[ ] Экран', '[x] Экран'));
+  assert.deepEqual(info.goals, ['Экран «Сегодня» с отметками']);
+  assert.deepEqual(info.goals_owner, ['Копия данных каждый день', 'Восстановление из копии']);
+  assert.deepEqual(x.finish().goals_owner, [], 'напоминание — один раз');
+});
+test('0.30.7 (F93): пометка в заголовке действует на раздел с подразделами, но не на следующий раздел', () => {
+  const goals = '## Проба на телефоне (отмечает владелец)\n- [ ] Уведомления приходят вовремя\n### Копия\n- [ ] Копия данных каждый день\n## Экраны\n- [ ] Экран «Сегодня» с отметками\n';
+  const x = goalsProject(goals, ['Уведомления приходят вовремя', 'Копия данных каждый день', 'Экран «Сегодня» с отметками']);
+  x.finish();
+  assert.equal(x.read(), goals.replace('[ ] Экран', '[x] Экран'));
+});
+test('0.30.7 (F93): вопрос о пробе закрыт по сроку «не проверено» — галочка не появляется', () => {
+  const goals = '- [ ] Копия данных каждый день (отмечает владелец)\n'; const x = goalsProject(goals, ['Копия данных каждый день']);
+  x.finish();
+  const q = loadQuestions(x.p); addQuestion(q, { category: 'spec', text: 'Копия данных каждый день: проверили на телефоне?', defaultAnswer: 'не проверено', hours: 1, now: new Date('2026-12-22T10:00:00Z') }, cfg);
+  assert.equal(expireQuestions(q, cfg, new Date('2026-12-25T10:00:00Z')).length, 1); saveQuestions(x.p, q);
+  x.finish();
+  assert.equal(x.read(), goals);
+});
+test('0.30.7 (F93): итог прогона говорит, какую галочку ставит владелец', () => {
+  const p = paths(bareProject());
+  assert.match(finishMessage(cfg, record({ goals_owner: ['Копия данных каждый день'] }), p).text, /🎯 Сделано командой, галочку в целях ставите вы: Копия данных каждый день/);
 });
