@@ -186,3 +186,12 @@ test('0.29.17 (F99): mcfly worktree link — отдельный шаг разр�
   assert.doesNotMatch(dev, /Без настройки `worktree\.shared` она ничего не делает/, 'local.properties подключается и без настройки (0.28.11)');
   assert.match(read('prompts', 'run.md'), /до сборки — `mcfly worktree link`/);
 });
+
+test('0.30.4 (F94): роль ссылается на скилл mcfly — инструмент Skill ей доступен', () => {
+  for (const f of fs.readdirSync(path.join(MCFLY_ROOT, 'agents')).filter((x) => x.endsWith('.md'))) {
+    const text = fs.readFileSync(path.join(MCFLY_ROOT, 'agents', f), 'utf8');
+    const tools = /^tools: (.+)$/m.exec(text)?.[1]; // без строки tools роль получает все инструменты
+    if (!tools || !/mcfly-(process|openspec)/.test(text)) continue;
+    assert.ok(tools.split(',').map((t) => t.trim()).includes('Skill'), `${f}: в тексте есть скилл, а Skill в tools нет`);
+  }
+});
