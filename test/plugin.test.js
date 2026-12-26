@@ -195,3 +195,24 @@ test('0.30.4 (F94): роль ссылается на скилл mcfly — инс
     assert.ok(tools.split(',').map((t) => t.trim()).includes('Skill'), `${f}: в тексте есть скилл, а Skill в tools нет`);
   }
 });
+
+test('0.30.5 (F92): тяжёлая проверка — по одной ветке: проверил, слил, следующая; ревью можно параллельно', () => {
+  const run = read('prompts', 'run.md'); const skill = read('skills', 'mcfly-process', 'SKILL.md');
+  for (const [name, text] of [['run.md', run], ['SKILL.md', skill], ['lead.md', read('agents', 'lead.md')]]) {
+    assert.match(text, /Полный набор тестов одновременно идёт только один/, name);
+    assert.match(text, /проверил, слил, следующая/, name);
+  }
+  assert.match(run, /Ревьюеров разных веток можно запускать одновременно/);
+  assert.match(run, /Есть готовая ветка — сначала проверь и слей её, потом начинай разработку следующего изменения/);
+});
+test('0.30.5 (F92): проверку, которая не успеет до дедлайна, лид не начинает — остановить её он не сможет', () => {
+  const run = read('prompts', 'run.md');
+  assert.match(run, /Перед запуском тестировщика сверь время/);
+  assert.match(run, /пока субагент работает, ты ждёшь и прервать его не можешь/);
+  assert.match(run, /не успевает только слияние — проверку проведи/);
+});
+test('0.30.5 (F92): оборванный по времени полный набор тестировщик вслепую не повторяет', () => {
+  const t = read('agents', 'tester.md');
+  assert.match(t, /оборвался по времени \(код 143, «Command timed out»\)/);
+  assert.match(t, /вердикт не записывай/);
+});
