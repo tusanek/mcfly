@@ -125,6 +125,8 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
       if (mock.length) L.push(`Владелец просит макет — mcfly:designer, потом mcfly ideas card <Iн> --image <путь>: ${named(mock)}`);
       const bare = order.filter((x) => !x.card); const batch = bare.slice(0, cfg.ideas.cards_per_run ?? 0);
       if (batch.length) L.push(`Без карточки ${bare.length}, подготовь в этом прогоне (mcfly ideas card): ${batch.map((x) => x.id).join(', ')}`);
+      // 0.31.4 (F98): молчание роль принимала за пропуск и открывала все пункты по одному
+      if (order.length && !bare.length) L.push('Карточки есть у всех пунктов «в списке» — искать без карточки не нужно');
       const later = d.ideas.filter((x) => isSnoozed(x, now)).length;
       if (later) L.push(`Отложены владельцем до даты: ${later} — не дублируй, карточки не готовь`);
       // 0.28.0: темы на паузе — пункты не показываются владельцу и не планируются; новые по теме не заводятся (шаг 5a)

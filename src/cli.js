@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, followupIdeaBlock, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, followupIdeaBlock, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard, cardOrder } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -59,7 +59,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   context                                         контекст состояния для агентов
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
-  ideas list [--status <с,…>] [--short] [--like <название>] [--paused]   список предложений (--paused — только пункты тем на паузе); --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
+  ideas list [--status <с,…>] [--short] [--like <название>] [--paused] [--no-card]   список предложений (--paused — только пункты тем на паузе; --no-card — только «в списке» без карточки); --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
             (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, при равенстве новые выше, первые 20; при пяти и больше пунктах с двумя общими словами пункты с одним не показываются, иначе — не больше 5 таких)
   ideas show <Iн,…>                               все поля пункта по номеру (--like Iн тоже находит пункт по номеру)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
@@ -119,7 +119,7 @@ export const runExitCode = (status) => (['ok', 'dry-run', 'missed', 'locked'].in
 
 export async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: {
-    now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
+    'no-card': { type: 'boolean' }, now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
     role: { type: 'string' }, verdict: { type: 'string' }, commit: { type: 'string' },
@@ -225,6 +225,13 @@ export async function main(argv) {
       // 0.24.4 (F65): архив сверяется при каждой команде ideas, а не только в конце прогона — сразу после архивации список верный
       { const before = JSON.stringify(data.ideas); syncDoneIdeas(data, p.openspecChanges, now, { archivedOnly: true }); if (JSON.stringify(data.ideas) !== before) saveIdeas(p, data); }
       if (sub === 'list') {
+        // 0.31.4 (F98): «в списке» без карточки — одной командой, а не ideas show по каждому
+        if (values['no-card']) {
+          const bare = cardOrder(data, cfg, now).filter((x) => !x.card);
+          for (const x of bare) log(`${x.id} [${IDEA_STATUS_RU.proposed}] ${x.title}`);
+          if (!bare.length) log('Без карточки пунктов нет: карточки есть у всех «в списке»');
+          return 0;
+        }
         // F51: несколько состояний, краткий вид и похожие по названию — полный список в сотни пунктов не помещается в вывод
         // 0.23.15 (F12): и подписи из вывода списка («в списке», «взято»), и new — новые предложения
         const words = values.status ? String(values.status).split(',').map((x) => x.trim()).filter(Boolean) : [];
