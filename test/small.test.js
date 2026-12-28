@@ -81,7 +81,7 @@ test('approval request --followup: одобряется сразу до пред
   assert.equal(third.status, 1); assert.match(third.stderr, /не принята: за этот прогон уже 2 доделок/); assert.match(third.stderr, /mcfly ideas add/);
   const fresh = cli(['approval', 'request', 'fresh', '--followup', 'no-such'], dir, { MCFLY_RUN_ID: 'другой' });
   assert.equal(fresh.status, 1); assert.match(fresh.stderr, /нет в архиве/);
-  assert.match(cli(['approval', 'request', 'fresh', '--followup', 'parent', '--idea', 'I1'], dir).stderr, /вместе не указывают/);
+  assert.match(cli(['approval', 'request', 'fresh', '--followup', 'parent', '--idea', 'I1'], dir).stderr, /I1: такого предложения нет|I1: пункт уже взят/);
   const c = byName(p);
   assert.equal(c['tail-a'].mcfly.by, 'followup'); assert.equal(c['tail-a'].mcfly.followup_of, 'parent'); assert.equal(isFastApproved(c['tail-a']), true);
   assert.ok(c['tail-a'].mcfly.fast_hash); assert.equal(c['tail-c'].mcfly.approval, undefined, 'отказ ничего не запрашивает');
@@ -173,4 +173,34 @@ test('0.18.5: доделка-уборка без дельт — skip_specs ст�
   const own = addChange(dir, 'owned', { proposal: QUIET }); approveFast(byName(p).owned, 'быстрый путь', new Date());
   const { markNoSpecs } = await import('../src/approvals.js');
   assert.equal(markNoSpecs(byName(p).owned), false, 'быстрый путь по пункту владельца — не доделка'); assert.ok(own);
+});
+
+/** Проект с завершённым изменением parent, черновиком доделки tail и пунктом «в списке» от source. */
+function followupIdea(source = 'team') {
+  const dir = bareProject(); const p = paths(dir); fs.writeFileSync(p.config, CONFIG);
+  archive(dir, 'parent', { proposal: QUIET }); addChange(dir, 'tail', { proposal: QUIET });
+  const data = loadIdeas(p); addIdea(data, { title: 'Убрать хвост', benefit: 'порядок', source, size: 'S' }); saveIdeas(p, data);
+  return { dir, p, idea: () => loadIdeas(p).ideas.find((x) => x.id === 'I1') };
+}
+test('0.31.3 (F102): доделка по пункту команды — пункт спланирован, после архивации сделан', () => {
+  const { dir, p, idea } = followupIdea();
+  const r = cli(['approval', 'request', 'tail', '--followup', 'parent', '--idea', 'I1'], dir, inRun);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /Одобрено сразу/);
+  assert.equal(idea().status, 'planned'); assert.equal(idea().change, 'tail'); assert.equal(byName(p).tail.mcfly.by, 'followup'); assert.deepEqual(byName(p).tail.mcfly.ideas, ['I1']);
+  const to = path.join(dir, 'openspec/changes/archive/2026-12-28-tail'); fs.renameSync(path.join(dir, 'openspec/changes/tail'), to);
+  assert.equal(cli(['ideas', 'list'], dir, inRun).status, 0); assert.equal(idea().status, 'done');
+});
+test('0.31.3 (F102): отказ доделке или чужой пункт — список не меняется', () => {
+  const owner = followupIdea('owner-note');
+  const r = cli(['approval', 'request', 'tail', '--followup', 'parent', '--idea', 'I1'], owner.dir, inRun);
+  assert.equal(r.status, 1); assert.match(r.stderr, /I1/); assert.equal(owner.idea().status, 'proposed'); assert.equal(byName(owner.p).tail.mcfly.approval, undefined);
+  const team = followupIdea();
+  assert.equal(cli(['approval', 'request', 'tail', '--followup', 'net-takogo', '--idea', 'I1'], team.dir, inRun).status, 1);
+  assert.equal(team.idea().status, 'proposed');
+});
+test('0.31.3 (F102): ideas done закрывает пункт команды «в списке» только по доделке из архива', () => {
+  const { dir, idea } = followupIdea();
+  const plain = cli(['ideas', 'done', 'I1', '--change', 'parent'], dir, inRun); assert.equal(plain.status, 1); assert.equal(idea().status, 'proposed');
+  archive(dir, 'late', { proposal: QUIET, meta: { schema: 'spec-driven', mcfly: { approval: 'approved', by: 'followup' } } });
+  const r = cli(['ideas', 'done', 'I1', '--change', 'late'], dir, inRun); assert.equal(r.status, 0, r.stderr); assert.equal(idea().status, 'done');
 });

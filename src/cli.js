@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, followupIdeaBlock, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -77,7 +77,8 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas unpause <Iн,…> | --topic <тема>           снять пометку паузы (убрать тему из ideas.paused — то же для всех её пунктов)
   question list | question expire
   approval request <изменение> [--category <c>] [--priority <n>] [--idea <Iн,…>] [--followup <родитель>] [--part]
-                                                  --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ)
+                                                  --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ);
+                                                  вместе — доделка по пункту «в списке», который завела команда: он закроется после архивации
   approval set <изменение> approved|rejected [--note <t>] [--priority <n>]   (меньше = раньше; по умолчанию 100)
   approval pause <изменение> --until <ГГГГ-ММ-ДД> [--note <t>] | approval resume <изменение>
                                                   отложить одобренное изменение до даты (команда не берёт) / вернуть в работу
@@ -410,7 +411,19 @@ export async function main(argv) {
         // 0.28.9: git не ответил — прежняя пометка остаётся, не снимается
         const planCode = planCodeFiles(projectDir, c.name) ?? (c.mcfly.plan_code || []);
         const planCodeMsg = planCode.length ? ` В коммите плана правка кода (${planCode.join(', ')}) — она уже в main, до разработчика и ревью: план ждёт кнопки владельца, ревьюер проверит и её.` : '';
-        if (planCode.length && values.followup != null && !values.idea) {
+        // 0.31.3 (F102): доделка по пункту «в списке», который завела команда, — пункт закроется вместе с ней
+        let linkIdeas = () => {};
+        if (values.followup != null && values.idea) {
+          const idata = loadIdeas(p); if (idata.error) { console.error(idata.error); return 1; }
+          const ids = [...new Set(String(values.idea).split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
+          if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
+          for (const id of ids) { const why = followupIdeaBlock(idata, id, cfg, now); if (why) { console.error(`${id}: ${why}`); return 1; } }
+          // пункты — в изменении: «Закрыть без работы» закроет их вместе с планом
+          Object.assign(c.mcfly, { idea: ids[0], ideas: ids });
+          linkIdeas = () => { for (const id of ids) transitionIdea(idata, id, 'planned', { actor: 'followup', change: c.name, now }); saveIdeas(p, idata); };
+        }
+        if (planCode.length && values.followup != null) {
+          linkIdeas();
           requestApproval(c, { category, priority: values.priority, now }); markPlanCode(c, planCode);
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_proposed', value: 1, change: c.name });
           log(`Одобрение запрошено: ${c.name} (доделка к ${String(values.followup || '').trim()}).${planCodeMsg}`); return 0;
@@ -418,14 +431,13 @@ export async function main(argv) {
         if (values.followup != null) {
           // 0.17.0: доделка к завершённому изменению — без «Берём»: либо одобряется сразу по признакам плана, либо отказ
           // (тогда это обычное предложение в список). Одобрение молчанием для неё не запрашивается.
-          if (values.idea) { console.error('--followup и --idea вместе не указывают: доделка — не пункт списка'); return 1; }
           const parent = String(values.followup || '').trim();
           const used = runIdEnv ? readMetrics(p).filter((m) => m.type === 'event' && m.key === 'changes_followup' && m.run_id === runIdEnv).length : 0;
           const block = followupBlock(c, cfg, { parentArchived: /^[a-z0-9][a-z0-9-]*$/.test(parent) && isArchived(p.openspecChanges, parent), used, category });
           if (block) { console.error(`Доделка ${c.name} не принята: ${block}. Удалите черновик изменения и оформите предложением — mcfly ideas add --source team …: владелец решит кнопкой «Берём».`); return 1; }
           { const nd = visibleNoDeltas(c); if (nd) { console.error(nd); return 1; } } // 0.20.2
           writeCategory(c, category);
-          approveFast(c, `доделка к ${parent}${fastKind(c) === 'edit' ? ', правка существующего' : ', снаружи ничего не меняется'}`, now, { by: 'followup', followupOf: parent });
+          approveFast(c, `доделка к ${parent}${fastKind(c) === 'edit' ? ', правка существующего' : ', снаружи ничего не меняется'}`, now, { by: 'followup', followupOf: parent }); linkIdeas();
           const noSpecs = markNoSpecs(c); // 0.18.5: уборка без дельт проходит openspec validate --strict
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_followup', value: 1, change: c.name });
           appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} одобрено сразу как доделка к ${parent}\n`);
