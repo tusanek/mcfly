@@ -222,3 +222,9 @@ test('0.31.1 (F97): общие фоновые процессы сборки ро
   assert.match(skill, /даже если правила проекта велят/);
   for (const f of ['tester', 'reviewer', 'developer', 'devops']) assert.match(read('agents', `${f}.md`), /общие фоновые процессы сборки не останавливай/i, f);
 });
+test('0.31.2 (F96): поломку воспроизводят путём пользователя, а не вызовом внутренней функции', () => {
+  for (const text of [read('agents', 'analyst.md'), read('skills', 'mcfly-process', 'SKILL.md')]) {
+    assert.match(text, /тем путём, которым к ней приходит пользователь/);
+    assert.match(text, /внутренней функции/);
+  }
+});
