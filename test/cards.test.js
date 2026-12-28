@@ -236,11 +236,11 @@ test('mcfly ideas card: проверка полей и картинки, раб�
 test('0.31.4 (F98): ideas list --no-card — только «в списке» без карточки; нет таких — так и сказано, и в контексте тоже', () => {
   const dir = bareProject(); const p = paths(dir);
   const d = loadIdeas(p); for (const t of ['Первый', 'Второй', 'Третий']) addIdea(d, { title: t, benefit: 'польза', source: 'team', size: 'S' });
-  setCard(d, 'I1', { ...CARD, title: 'Первый' }, NOW); transitionIdea(d, 'I3', 'taken', { actor: 'session' }); saveIdeas(p, d);
+  assert.equal(setCard(d, 'I1', { ...CARD, title: 'Первый', priority: 3, effect: 'daily' }, NOW).error, undefined); transitionIdea(d, 'I3', 'taken', { actor: 'session' }); saveIdeas(p, d);
   const list = () => spawnSync(process.execPath, [path.resolve('bin/mcfly'), 'ideas', 'list', '--no-card', '--project', dir], { encoding: 'utf8' });
   const r = list(); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^I2 /m); assert.doesNotMatch(r.stdout, /^I[13] /m);
   assert.doesNotMatch(buildContext(p, cfg, { now: NOW }), /Карточки есть у всех/);
-  const e = loadIdeas(p); setCard(e, 'I2', { ...CARD, title: 'Второй' }, NOW); saveIdeas(p, e);
+  const e = loadIdeas(p); setCard(e, 'I2', { ...CARD, title: 'Второй', priority: 3, effect: 'daily' }, NOW); saveIdeas(p, e);
   assert.match(list().stdout, /Без карточки пунктов нет/);
   assert.match(buildContext(p, cfg, { now: NOW }), /Карточки есть у всех пунктов «в списке»/);
 });

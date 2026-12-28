@@ -4,6 +4,7 @@ import YAML from 'yaml';
 import crypto from 'node:crypto';
 import { readText, writeText, exists, truncate, dayOf } from './util.js';
 import { autoDefault } from './config.js';
+import { notProductFile } from './git.js';
 
 export const priorityOf = (change) => Number(change.mcfly?.priority ?? 100);
 /** Число отмеченных и открытых задач в тексте tasks.md. */
@@ -230,25 +231,24 @@ export function planFiles(change) {
 }
 export const sampleMark = (data) => sha(data, 16);
 /**
- * Отпечатки образцов design/samples/<имя>: страницы NN.html и картинки без своей страницы. Снимок страницы (01-light.png у 01.html)
- * не в счёт: при пересъёмке он чуть меняется, а образец тот же.
+ * Отпечатки образцов design/samples/<имя>: страницы, стили, шрифты, картинки. Снимок страницы (01-light.png и 01-dark.png
+ * у 01.html) не в счёт: при пересъёмке он чуть меняется, а образец тот же.
  */
 export function sampleMarks(projectDir, name) {
   const at = path.join(projectDir, 'design', 'samples', name); const out = new Map(); if (!exists(at)) return out;
   const names = fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
-  for (const f of names) {
-    const page = /^(\d+)[-.]/.exec(f)?.[1];
-    if (/\.html$/i.test(f) || (/\.(png|jpe?g)$/i.test(f) && !(page && names.includes(`${page}.html`)))) out.set(`design/samples/${name}/${f}`, sampleMark(fs.readFileSync(path.join(at, f))));
+  for (const x of names) {
+    const page = /^(\d+)-(light|dark)\.png$/.exec(x)?.[1]; const f = `design/samples/${name}/${x}`;
+    if (notProductFile(f) && !(page && names.includes(`${page}.html`))) out.set(f, sampleMark(fs.readFileSync(path.join(at, x))));
   }
   return out;
 }
 /**
  * 0.31.0 (F99): отпечатки того, что владелец одобряет: words — «Простыми словами» (нет раздела — весь план: его карточка и
- * показывает), samples — образцы без строк «Картинка:», specs — требования. Пробелы в конце строк и пустые строки не в счёт.
+ * показывает), samples — образцы вместе со строками «Картинка:», specs — требования. Пробелы в конце строк и пустые строки не в счёт.
  */
 export function ownerParts(files) {
-  const lines = (files.get('proposal.md') || '').split('\n'); const skip = picturesInSamples(lines);
-  const proposal = lines.filter((_, i) => !skip.has(i)).join('\n');
+  const proposal = files.get('proposal.md') || '';
   const section = (head) => { const out = []; let on = false; let fence = false; for (const l of proposal.split('\n')) { if (/^\s*```/.test(l)) fence = !fence; if (!fence && /^##\s/.test(l)) { on = head.test(l); continue; } if (on) out.push(l); } return out.join('\n'); };
   const mark = (text) => sha(text.split('\n').map((l) => l.trimEnd()).filter(Boolean).join('\n'), 16);
   return {

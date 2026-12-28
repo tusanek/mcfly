@@ -307,7 +307,7 @@ export async function main(argv) {
         if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
         const closed = []; const already = [];
         for (const id of ids) {
-          const r = closeIdeaByChange(data, id, values.change, p.openspecChanges, now);
+          const r = closeIdeaByChange(data, id, values.change, p.openspecChanges, now, cfg);
           // 0.24.4 (F65): пункт уже закрыт тем же изменением (сверка архива) — не ошибка
           if (r.error === 'уже сделано' && r.idea?.change === values.change) { already.push(r.idea); continue; }
           if (!r.idea || r.error) { console.error(`${id}: ${r.error}${ids.length > 1 ? ' — ни один пункт не закрыт' : ''}`); return 1; }
@@ -425,6 +425,8 @@ export async function main(argv) {
           const idata = loadIdeas(p); if (idata.error) { console.error(idata.error); return 1; }
           const ids = [...new Set(String(values.idea).split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
           if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
+          const parent = String(values.followup).trim();
+          if (!/^[a-z0-9][a-z0-9-]*$/.test(parent) || !isArchived(p.openspecChanges, parent)) { console.error(`Доделка ${c.name} не принята: изменения ${parent || '(имя не указано)'} нет в архиве.`); return 1; }
           for (const id of ids) { const why = followupIdeaBlock(idata, id, cfg, now); if (why) { console.error(`${id}: ${why}`); return 1; } }
           // пункты — в изменении: «Закрыть без работы» закроет их вместе с планом
           Object.assign(c.mcfly, { idea: ids[0], ideas: ids });
@@ -484,7 +486,7 @@ export async function main(argv) {
             if (st === 'rejected') { console.error(`${c.name} отклонён владельцем — повторно не запрашивается; решение по нему — в сессии владельца.`); return 1; }
             if (st === 'approved') { log(`${c.name} уже одобрен (${c.mcfly.by || 'владелец'}) — повторный запрос не нужен: образцы и картинки бот берёт из proposal.md в момент показа.`); return 0; }
           }
-          const bad = found.find(([, it]) => !it || !(okStatus.includes(it.status) || same(it)));
+          const bad = found.find(([, it]) => !it || it.by_followup || !(okStatus.includes(it.status) || same(it)));
           if (!ids.length || bad) {
             const hint = bad?.[1]?.status === 'planned' ? ` — если это следующая часть большого пункта, добавьте --part: mcfly approval request ${c.name} --idea ${bad[0]} --part` : '';
             console.error(`${bad ? bad[0] : '(номер не указан)'} не взят владельцем (статус: ${bad?.[1] ? IDEA_STATUS_RU[bad[1].status] || bad[1].status : 'нет такого'})${hint}`); return 1;

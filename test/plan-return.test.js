@@ -122,3 +122,14 @@ test('0.31.0: каталог образцов в main — ссылка нару�
   fs.mkdirSync(path.join(dir, 'design/samples'), { recursive: true }); fs.symlinkSync(out, path.join(dir, S));
   const r = cli('check', 'demo'); assert.equal(r.status, 1); assert.match(r.stderr, /ссылк/); assert.deepEqual(fs.readdirSync(out), []); assert.equal(c().mcfly.approval, 'approved');
 });
+test('0.31.0: стиль образца или чужая картинка вместо снимка страницы — план возвращается', () => {
+  const css = sampled(); css.commit('main', { [`${S}/look.css`]: 'a' }); setApproval(css.c(), 'approved', 'telegram');
+  git(css.dir, 'add', '.'); git(css.dir, 'commit', '-q', '-m', 'ещё раз'); git(css.dir, 'branch', '-f', 'change/demo');
+  css.commit('change/demo', { [`${S}/look.css`]: 'b' }); assert.equal(css.cli('check', 'demo').status, 1);
+  const pic = sampled(); pic.commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает.').replace(/```\n$/, `\`\`\`\nКартинка: ${S}/other.png\n`), [`${S}/other.png`]: 'другое' });
+  assert.equal(pic.cli('check', 'demo').status, 1); assert.match(pic.c().mcfly.note, /образцы/);
+});
+test('0.31.0: страница, которая не образец (не NN.html), сверке не мешает ни до, ни после', () => {
+  const x = sampled(); x.commit('main', { [`${S}/note.html`]: 'a' }); setApproval(x.c(), 'approved', 'telegram');
+  assert.equal(x.c().mcfly.owner_plan.files[`${S}/note.html`], undefined);
+});
