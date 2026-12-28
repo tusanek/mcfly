@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
-import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard } from './ideas.js';
+import { loadIdeas, saveIdeas, addIdea, findIdea, findAnyIdea, isArchivedIdea, allIdeas, archiveIdeas, archivable, transitionIdea, closeIdeaByChange, followupIdeaBlock, planIdeaPart, markFirst, isArchived, IDEA_STATUS_RU, likeShown, likeScored, formatIdea, ideaStatusOf, ideaStatusHint, isHeldWord, holdIdea, syncDoneIdeas, isPaused, pauseIdeas, unpauseIdeas, editIdea, isSnoozed, setCard, cardOrder } from './ideas.js';
 import YAML from 'yaml';
 import { paths, loadState, saveState } from './state.js';
 import { loadConfig, autoDefault, isCategory, MAX_RUN_CHANGES } from './config.js';
@@ -14,6 +14,7 @@ import { pullAnswers, pollAnswers } from './pull.js';
 import { buildContext, isMcflyProject, hasProduct } from './context.js';
 import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestions } from './questions.js';
 import { branchProgress, commitPaths, planCodeFiles } from './git.js';
+import { planChange, returnPlan } from './plan-return.js';
 import { oversizeInChange, condenseCheck } from './specs.js';
 import { listChanges, requestApproval, markPlanCode, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
 import { checkVerdict, printVerdict } from './verdicts.js';
@@ -58,7 +59,7 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   context                                         контекст состояния для агентов
   status                                          состояние проекта
   question add --category <c> --text <t> --default <d> [--hours <n>]   (--default обязателен, кроме prod)
-  ideas list [--status <с,…>] [--short] [--like <название>] [--paused]   список предложений (--paused — только пункты тем на паузе); --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
+  ideas list [--status <с,…>] [--short] [--like <название>] [--paused] [--no-card]   список предложений (--paused — только пункты тем на паузе; --no-card — только «в списке» без карточки); --status — proposed, taken, planned, done, discuss, rejected или подпись из списка («в списке», «взято»…), new — новые
             (несколько через запятую); --short — только номер, состояние и название; --like — пункты со словами запроса (больше общих — выше, при равенстве новые выше, первые 20; при пяти и больше пунктах с двумя общими словами пункты с одним не показываются, иначе — не больше 5 таких)
   ideas show <Iн,…>                               все поля пункта по номеру (--like Iн тоже находит пункт по номеру)
   ideas add --title <t> --benefit <t> --source <owner-backlog|owner-note|team|research> --size <S|M|L>
@@ -76,13 +77,14 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   ideas unpause <Iн,…> | --topic <тема>           снять пометку паузы (убрать тему из ideas.paused — то же для всех её пунктов)
   question list | question expire
   approval request <изменение> [--category <c>] [--priority <n>] [--idea <Iн,…>] [--followup <родитель>] [--part]
-                                                  --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ)
+                                                  --idea — план по взятым пунктам; --followup — доделка к завершённому изменению (одобряется сразу или отказ);
+                                                  вместе — доделка по пункту «в списке», который завела команда: он закроется после архивации
   approval set <изменение> approved|rejected [--note <t>] [--priority <n>]   (меньше = раньше; по умолчанию 100)
   approval pause <изменение> --until <ГГГГ-ММ-ДД> [--note <t>] | approval resume <изменение>
                                                   отложить одобренное изменение до даты (команда не берёт) / вернуть в работу
   approval first <изменение>                      изменение — первым в очереди (в прогоне запрещено)
-  approval hold <изменение> [--note <t>]          вернуть на одобрение владельца план, одобренный быстрым путём (можно в прогоне)
-  approval check <изменение>                      одобрено ли изменение и не менялся ли план после быстрого одобрения (перед слиянием)
+  approval hold <изменение> [--note <t>]          вернуть на одобрение владельца план, одобренный быстрым путём или изменившийся после его одобрения (можно в прогоне)
+  approval check <изменение>                      одобрено ли изменение и не менялся ли план после одобрения, в main и в ветке (перед реализацией и слиянием); изменился — вернёт владельцу
   approval list
   shift start <изменение> | shift merge           дневная работа в ветке shift/<изменение>-… и её слияние в change/<изменение>
   shift write [--file <путь>] | shift auto [--kind day|night]   записать передачу смены / показать авто-передачу
@@ -117,7 +119,7 @@ export const runExitCode = (status) => (['ok', 'dry-run', 'missed', 'locked'].in
 
 export async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: {
-    now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
+    'no-card': { type: 'boolean' }, now: { type: 'string' }, after: { type: 'string' }, why: { type: 'string' }, effect: { type: 'string' }, image: { type: 'string' },
     project: { type: 'string' }, mode: { type: 'string' }, changes: { type: 'string' }, 'dry-run': { type: 'boolean' }, light: { type: 'boolean' }, send: { type: 'boolean' }, weekly: { type: 'boolean' }, director: { type: 'string' }, list: { type: 'boolean' }, name: { type: 'string' }, 'with-tracker': { type: 'boolean' },
     category: { type: 'string' }, text: { type: 'string' }, default: { type: 'string' }, hours: { type: 'string' }, note: { type: 'string' }, key: { type: 'string' }, value: { type: 'string' },
     role: { type: 'string' }, verdict: { type: 'string' }, commit: { type: 'string' },
@@ -223,6 +225,13 @@ export async function main(argv) {
       // 0.24.4 (F65): архив сверяется при каждой команде ideas, а не только в конце прогона — сразу после архивации список верный
       { const before = JSON.stringify(data.ideas); syncDoneIdeas(data, p.openspecChanges, now, { archivedOnly: true }); if (JSON.stringify(data.ideas) !== before) saveIdeas(p, data); }
       if (sub === 'list') {
+        // 0.31.4 (F98): «в списке» без карточки — одной командой, а не ideas show по каждому
+        if (values['no-card']) {
+          const bare = cardOrder(data, cfg, now).filter((x) => !x.card);
+          for (const x of bare) log(`${x.id} [${IDEA_STATUS_RU.proposed}] ${x.title}`);
+          if (!bare.length) log('Без карточки пунктов нет: карточки есть у всех «в списке»');
+          return 0;
+        }
         // F51: несколько состояний, краткий вид и похожие по названию — полный список в сотни пунктов не помещается в вывод
         // 0.23.15 (F12): и подписи из вывода списка («в списке», «взято»), и new — новые предложения
         const words = values.status ? String(values.status).split(',').map((x) => x.trim()).filter(Boolean) : [];
@@ -298,7 +307,7 @@ export async function main(argv) {
         if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
         const closed = []; const already = [];
         for (const id of ids) {
-          const r = closeIdeaByChange(data, id, values.change, p.openspecChanges, now);
+          const r = closeIdeaByChange(data, id, values.change, p.openspecChanges, now, cfg);
           // 0.24.4 (F65): пункт уже закрыт тем же изменением (сверка архива) — не ошибка
           if (r.error === 'уже сделано' && r.idea?.change === values.change) { already.push(r.idea); continue; }
           if (!r.idea || r.error) { console.error(`${id}: ${r.error}${ids.length > 1 ? ' — ни один пункт не закрыт' : ''}`); return 1; }
@@ -360,6 +369,18 @@ export async function main(argv) {
       if (sub === 'list') { for (const c of changes) log(`${c.name}: ${c.mcfly.approval || 'не запрошено'} (${c.mcfly.category || '-'})`); return 0; }
       const c = changes.find((x) => x.name === rest[0]);
       if (!c) { console.error(`Изменение не найдено: ${rest[0] || '(имя не указано)'}`); return 1; }
+      // 0.31.0 (F95, F99, F100): одобренный владельцем план изменился для него — check, hold и request возвращают его владельцу
+      const diff = ['check', 'hold', 'request'].includes(sub) ? planChange(projectDir, c) : { changed: [], known: false };
+      if (diff.error) { console.error(`${c.name}: ${diff.error}`); return 1; }
+      if (diff.changed.length) {
+        const r = returnPlan(projectDir, c, diff, values.note || '', now);
+        if (r.error) { console.error(`${c.name}: ${r.error}`); return 1; }
+        appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} возвращено на одобрение владельца\n${r.change.mcfly.note}\n`);
+        const files = [path.relative(projectDir, path.join(c.dir, '.openspec.yaml')), ...r.files];
+        const said = `${c.name}: план изменился после одобрения владельца (${diff.changed.join(', ')}) — ждёт его кнопки. Не реализуйте и не сливайте его до одобрения.${r.files.length ? ' Текст плана перенесён из ветки в main: владелец видит план из main.' : ''} Закоммитьте в main: ${files.join(', ')}.${values.note ? '' : ` Напишите владельцу, что именно изменилось: mcfly approval hold ${c.name} --note "<одной фразой, на «вы»>".`}`;
+        if (sub === 'check') { console.error(said); return 1; }
+        log(said); return 0;
+      }
       if (sub === 'request') {
         const category = values.category || 'spec';
         if (!isCategory(cfg, category)) { console.error(`Неизвестная категория "${category}". Допустимо: ${Object.keys(cfg.escalation.categories).join(', ')}`); return 1; }
@@ -398,7 +419,21 @@ export async function main(argv) {
         // 0.28.9: git не ответил — прежняя пометка остаётся, не снимается
         const planCode = planCodeFiles(projectDir, c.name) ?? (c.mcfly.plan_code || []);
         const planCodeMsg = planCode.length ? ` В коммите плана правка кода (${planCode.join(', ')}) — она уже в main, до разработчика и ревью: план ждёт кнопки владельца, ревьюер проверит и её.` : '';
-        if (planCode.length && values.followup != null && !values.idea) {
+        // 0.31.3 (F102): доделка по пункту «в списке», который завела команда, — пункт закроется вместе с ней
+        let linkIdeas = () => {};
+        if (values.followup != null && values.idea) {
+          const idata = loadIdeas(p); if (idata.error) { console.error(idata.error); return 1; }
+          const ids = [...new Set(String(values.idea).split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))];
+          if (!ids.length) { console.error('(номер не указан): такого предложения нет'); return 1; }
+          const parent = String(values.followup).trim();
+          if (!/^[a-z0-9][a-z0-9-]*$/.test(parent) || !isArchived(p.openspecChanges, parent)) { console.error(`Доделка ${c.name} не принята: изменения ${parent || '(имя не указано)'} нет в архиве.`); return 1; }
+          for (const id of ids) { const why = followupIdeaBlock(idata, id, cfg, now); if (why) { console.error(`${id}: ${why}`); return 1; } }
+          // пункты — в изменении: «Закрыть без работы» закроет их вместе с планом
+          Object.assign(c.mcfly, { idea: ids[0], ideas: ids });
+          linkIdeas = () => { for (const id of ids) transitionIdea(idata, id, 'planned', { actor: 'followup', change: c.name, now }); saveIdeas(p, idata); };
+        }
+        if (planCode.length && values.followup != null) {
+          linkIdeas();
           requestApproval(c, { category, priority: values.priority, now }); markPlanCode(c, planCode);
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_proposed', value: 1, change: c.name });
           log(`Одобрение запрошено: ${c.name} (доделка к ${String(values.followup || '').trim()}).${planCodeMsg}`); return 0;
@@ -406,14 +441,13 @@ export async function main(argv) {
         if (values.followup != null) {
           // 0.17.0: доделка к завершённому изменению — без «Берём»: либо одобряется сразу по признакам плана, либо отказ
           // (тогда это обычное предложение в список). Одобрение молчанием для неё не запрашивается.
-          if (values.idea) { console.error('--followup и --idea вместе не указывают: доделка — не пункт списка'); return 1; }
           const parent = String(values.followup || '').trim();
           const used = runIdEnv ? readMetrics(p).filter((m) => m.type === 'event' && m.key === 'changes_followup' && m.run_id === runIdEnv).length : 0;
           const block = followupBlock(c, cfg, { parentArchived: /^[a-z0-9][a-z0-9-]*$/.test(parent) && isArchived(p.openspecChanges, parent), used, category });
           if (block) { console.error(`Доделка ${c.name} не принята: ${block}. Удалите черновик изменения и оформите предложением — mcfly ideas add --source team …: владелец решит кнопкой «Берём».`); return 1; }
           { const nd = visibleNoDeltas(c); if (nd) { console.error(nd); return 1; } } // 0.20.2
           writeCategory(c, category);
-          approveFast(c, `доделка к ${parent}${fastKind(c) === 'edit' ? ', правка существующего' : ', снаружи ничего не меняется'}`, now, { by: 'followup', followupOf: parent });
+          approveFast(c, `доделка к ${parent}${fastKind(c) === 'edit' ? ', правка существующего' : ', снаружи ничего не меняется'}`, now, { by: 'followup', followupOf: parent }); linkIdeas();
           const noSpecs = markNoSpecs(c); // 0.18.5: уборка без дельт проходит openspec validate --strict
           appendMetric(p, { type: 'event', at: now.toISOString(), run_id: runIdEnv, key: 'changes_followup', value: 1, change: c.name });
           appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} одобрено сразу как доделка к ${parent}\n`);
@@ -452,7 +486,7 @@ export async function main(argv) {
             if (st === 'rejected') { console.error(`${c.name} отклонён владельцем — повторно не запрашивается; решение по нему — в сессии владельца.`); return 1; }
             if (st === 'approved') { log(`${c.name} уже одобрен (${c.mcfly.by || 'владелец'}) — повторный запрос не нужен: образцы и картинки бот берёт из proposal.md в момент показа.`); return 0; }
           }
-          const bad = found.find(([, it]) => !it || !(okStatus.includes(it.status) || same(it)));
+          const bad = found.find(([, it]) => !it || it.by_followup || !(okStatus.includes(it.status) || same(it)));
           if (!ids.length || bad) {
             const hint = bad?.[1]?.status === 'planned' ? ` — если это следующая часть большого пункта, добавьте --part: mcfly approval request ${c.name} --idea ${bad[0]} --part` : '';
             console.error(`${bad ? bad[0] : '(номер не указан)'} не взят владельцем (статус: ${bad?.[1] ? IDEA_STATUS_RU[bad[1].status] || bad[1].status : 'нет такого'})${hint}`); return 1;
@@ -508,12 +542,14 @@ export async function main(argv) {
         }
         if (c.mcfly.approval !== 'approved') { console.error(`${c.name}: не одобрено (${c.mcfly.approval || 'не запрошено'}) — не реализуйте и не сливайте его.`); return 1; }
         // 0.24.3 (F63): кем одобрено — по состоянию в main; .openspec.yaml в ветке change/<имя> может остаться старым
-        log(`${c.name}: одобрено ${isFastApproved(c) ? `без владельца (${c.mcfly.by === 'followup' ? 'доделка' : 'быстрый путь'})` : 'владельцем'}, план не менялся.`); return 0;
+        log(`${c.name}: одобрено ${isFastApproved(c) ? `без владельца (${c.mcfly.by === 'followup' ? 'доделка' : 'быстрый путь'})` : 'владельцем'}, ${isFastApproved(c) || diff.known ? 'план не менялся' : 'менялся ли план, неизвестно: одобрен до mcfly 0.31.0'}.`); return 0;
       }
       if (sub === 'hold') {
         // 0.16.0: страховка быстрого пути — команда может только ужесточить: вернуть план на одобрение владельца
         // 0.24.3 (F63): ревьюер читал .openspec.yaml из ветки изменения — там ещё «by: followup», а владелец уже одобрил план в main
-        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? '. Этот план одобрил владелец — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым' : ''}`); return 1; }
+        // 0.31.0: план уже ждёт владельца — пояснение можно дописать
+        if (c.mcfly.approval === 'pending' && c.mcfly.held && values.note) { holdApproval(c, values.note, now); log(`${c.name}: пояснение для владельца обновлено, план ждёт его одобрения.`); return commitMeta(`chore(${c.name}): пояснение к возврату`); }
+        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? `. Этот план одобрил владелец${diff.known ? ', для него в плане ничего не изменилось' : ''} — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым` : ''}`); return 1; }
         holdApproval(c, values.note || '', now);
         appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} возвращено на одобрение владельца\n${values.note || '(без причины)'}\n`);
         log(`${c.name}: ждёт одобрения владельца. Не реализуйте и не сливайте его до одобрения.`); return commitMeta(`chore(${c.name}): возвращено на одобрение`);

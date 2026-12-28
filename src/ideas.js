@@ -31,6 +31,7 @@ const ALLOWED = {
   bot: { proposed: ['taken', 'discuss', 'rejected'], // 0.30.0: «❌ Не нужно» — отказ насовсем из бота, решение владельца
     taken: ['discuss'], planned: ['discuss'] },
   team: { taken: ['planned'], planned: ['done'] },
+  followup: { proposed: ['planned'] }, // 0.31.3: только доделкой, см. followupIdeaBlock
   // владелец в сессии может и отметить пункт сделанным (0.15.5): работа бывает сделана без привязки к изменению
   session: Object.fromEntries(Object.keys(IDEA_STATUS_RU).map((s) => [s, ['proposed', 'taken', 'rejected', 'done']])),
 };
@@ -276,6 +277,8 @@ export function transitionIdea(data, id, to, { actor, note = '', change = '', no
   if (to === 'planned' && !/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   Object.assign(idea, { status: to, decided_at: now.toISOString() }); clearHold(idea);
   delete idea.paused; delete idea.snooze_until; delete idea.mockup_at; // 0.28.0: решённый пункт уже не на паузе; 0.30.0: и не отложен
+  // 0.31.3: пункт взяла доделка, а не владелец; пометку снимает только его решение
+  if (actor === 'followup') idea.by_followup = true; else if (actor !== 'team') delete idea.by_followup;
   if (to === 'planned') idea.change = change;
   if (to === 'discuss' && note) idea.discuss_note = note;
   if (to === 'rejected' && note) idea.reject_note = note;
@@ -371,6 +374,12 @@ function archivedDir(changesDir, name) {
   const hit = dirs.filter((d) => d === name || d.replace(/^\d{4}-\d{2}-\d{2}-/, '') === name).sort().at(-1);
   return hit ? path.join(changesDir, 'archive', hit) : null;
 }
+/** Изменение в архиве — доделка (mcfly.by: followup), и пункт записан в нём или назван в его proposal.md. */
+function followupNames(changesDir, name, id) {
+  const dir = archivedDir(changesDir, name); if (!dir) return false;
+  let m = {}; try { m = YAML.parse(readText(path.join(dir, '.openspec.yaml'), ''))?.mcfly || {}; } catch { return false; }
+  return m.by === 'followup' && ([m.idea, ...(m.ideas || [])].includes(id) || new RegExp(`(?<![\\wа-яё])${id}(?![\\wа-яё])`, 'i').test(readText(path.join(dir, 'proposal.md'), '')));
+}
 /** 0.24.4 (F65): план заархивированного изменения называет себя не последней частью («часть 1 из 2») — { k, n } или null. */
 function partOf(changesDir, name) {
   const dir = archivedDir(changesDir, name); if (!dir) return null;
@@ -391,6 +400,8 @@ export function syncDoneIdeas(data, changesDir, now = new Date(), { archivedOnly
     if (alive) continue;
     // 0.24.4: сверка по ходу прогона (команды ideas, контекст) закрывает только по изменению в архиве — не по пропавшей папке
     if (archivedOnly && !archivedDir(changesDir, x.change)) continue;
+    // 0.31.3: взятый доделкой пункт без готового изменения или сделанный частично — снова «в списке»: владелец его не брал
+    if (x.by_followup && (!archivedDir(changesDir, x.change) || partOf(changesDir, x.change))) { x.status = 'proposed'; delete x.change; delete x.by_followup; delete x.decided_at; continue; }
     if (x.parts?.length) { Object.assign(x, { status: 'taken', decided_at: now.toISOString() }); continue; }
     // 0.24.4 (F65): план части («часть 1 из 2»), запрошенный без --part, — не закрывает пункт: он снова взят, часть записана
     const part = partOf(changesDir, x.change);
@@ -407,7 +418,7 @@ export function syncDoneIdeas(data, changesDir, now = new Date(), { archivedOnly
 export function planIdeaPart(data, id, change, now = new Date()) {
   const idea = findIdea(data, id);
   if (!idea) return { idea: null, error: 'такого предложения нет' };
-  if (!['taken', 'planned'].includes(idea.status)) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
+  if (idea.by_followup || !['taken', 'planned'].includes(idea.status)) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
   if (!/^[a-z0-9][a-z0-9-]*$/.test(String(change))) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   const parts = [...new Set([...(idea.parts || []), ...(idea.change && !idea.parts ? [idea.change] : []), change])];
   Object.assign(idea, { status: 'planned', change, parts, decided_at: now.toISOString() }); clearHold(idea);
@@ -451,6 +462,19 @@ export function isArchived(changesDir, name) {
   return archived.some((d) => d === name || d.replace(/^\d{4}-\d{2}-\d{2}-/, '') === name);
 }
 /**
+ * 0.31.3 (F102): пункт «в списке», который завела сама команда, можно сделать доделкой (`approval request --followup … --idea <Iн>`).
+ * Почему нельзя; пустая строка — можно. Пункты владельца и те, по которым он уже высказался, решает только он.
+ */
+export function followupIdeaBlock(data, id, cfg, now = new Date()) {
+  const x = findIdea(data, id);
+  if (!x) return 'такого предложения нет';
+  if (['taken', 'planned'].includes(x.status)) return 'пункт уже взят владельцем — запросите одобрение с --idea без --followup';
+  if (x.status !== 'proposed') return `пункт не в списке (сейчас: ${IDEA_STATUS_RU[x.status] || x.status})`;
+  if (OWNER.has(x.source)) return 'пункт завёл владелец — берёт его тоже он';
+  if (isHidden(x, cfg, now) || waitsTeam(x)) return 'по пункту уже высказался владелец — ждите его «Берём»';
+  return '';
+}
+/**
  * «Закрыть без работы» (0.17.0): владелец в боте окончательно закрывает взятый, спланированный или отложенный пункт —
  * например, когда команда выяснила, что работа не нужна. Это решение владельца, а не команды. Возвращает { idea, error }.
  */
@@ -461,7 +485,7 @@ export function closeIdea(data, id, note = '', now = new Date()) {
   // 0.26.2 (F68): у пункта, сделанного частями, сделанное остаётся: «Закрыть» — пункт сделан последней готовой частью, остальные не нужны
   if (idea.status === 'taken' && idea.parts?.length) Object.assign(idea, { status: 'done', change: idea.parts.at(-1), decided_at: now.toISOString(), done_note: note || `владелец закрыл после части ${idea.parts.length}: следующие не нужны` });
   else Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' });
-  clearHold(idea);
+  clearHold(idea); delete idea.by_followup;
   return { idea, error: null };
 }
 /**
@@ -469,12 +493,15 @@ export function closeIdea(data, id, note = '', now = new Date()) {
  * изменение лежит в архиве (папка `<имя>` или `<дата>-<имя>`). Так команда закрывает пункт, сделанный в рамках чужого плана,
  * не трогая решений владельца: без изменения в архиве — отказ. Возвращает { idea, error }.
  */
-export function closeIdeaByChange(data, id, change, changesDir, now = new Date()) {
+export function closeIdeaByChange(data, id, change, changesDir, now = new Date(), cfg = {}) {
   const idea = findIdea(data, id);
   if (!idea) return { idea: null, error: 'такого предложения нет' };
   if (idea.status === 'done') return { idea, error: 'уже сделано' };
-  if (!['taken', 'planned'].includes(idea.status)) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
   const name = String(change || '');
+  // 0.31.3 (F102): пункт, который владелец не брал, закрывает только доделка из архива, чей план называет этот пункт
+  const own = ['taken', 'planned'].includes(idea.status) && !idea.by_followup;
+  const byFollowup = !own && ((idea.by_followup && idea.status === 'planned') || !followupIdeaBlock(data, id, cfg, now)) && followupNames(changesDir, name, idea.id) && !partOf(changesDir, name);
+  if (!own && !byFollowup) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   if (!isArchived(changesDir, name)) return { idea, error: `изменения ${name} нет в архиве: закрыть пункт можно только по завершённому изменению` };
   Object.assign(idea, { status: 'done', change: name, decided_at: now.toISOString() }); clearHold(idea);

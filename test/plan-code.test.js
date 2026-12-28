@@ -80,6 +80,24 @@ test('planCodeFiles: картинки и страницы образцов desig
 });
 
 // 0.28.10 (F85, F87): стили, шрифты и картинки рядом с образцом — не код; скрипты — код
+test('0.31.5 (F101): скрипт, который подключает страница образца, — не код; без страницы — код', () => {
+  const { dir } = project(); addChange(dir, 'chart', { proposal: QUIET });
+  const at = path.join(dir, 'design', 'samples', 'chart'); fs.mkdirSync(path.join(at, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(at, '01.html'), '<script src="chart.js"></script><script defer src=\'./data.js?v=2\'></script><script src="../../../src/app.js"></script>\n<!-- <script src="other.js"></script> -->');
+  for (const f of ['chart.js', 'data.js', 'other.js', 'lib/chart.js']) fs.writeFileSync(path.join(at, f), 'x');
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.writeFileSync(path.join(dir, 'src', 'app.js'), 'x');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план chart');
+  assert.deepEqual(planCodeFiles(dir, 'chart'), ['design/samples/chart/lib/chart.js', 'design/samples/chart/other.js', 'src/app.js']);
+});
+
+test('0.31.5 (F101): страница читается из коммита, а не с диска; скрипт чужого изменения — код', () => {
+  const { dir } = project(); addChange(dir, 'chart', { proposal: QUIET });
+  const put = (n, f, text) => { const at = path.join(dir, 'design', 'samples', n); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, f), text); };
+  put('chart', '01.html', '<p>без скрипта</p>'); put('chart', 'a.js', 'x'); put('alien', '01.html', '<script src="b.js"></script>'); put('alien', 'b.js', 'x');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план chart'); put('chart', '01.html', '<script src="a.js"></script>');
+  assert.deepEqual(planCodeFiles(dir, 'chart'), ['design/samples/alien/b.js', 'design/samples/chart/a.js']);
+});
+
 test('planCodeFiles: шрифты, стили и картинки образца design/samples — не код плана, скрипт — код', () => {
   const { dir } = project();
   addChange(dir, 'with-assets', { proposal: QUIET });

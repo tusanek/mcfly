@@ -263,7 +263,7 @@ test('F63: approval check говорит, кем одобрено; hold по п�
   assert.match(cli(['approval', 'check', 'quiet'], dir, inRun).stdout, /quiet: одобрено без владельца \(быстрый путь\), план не менялся/);
   const owner = listChanges(p.openspecChanges).find((c) => c.name === 'owner');
   fs.writeFileSync(path.join(owner.dir, '.openspec.yaml'), 'schema: spec-driven\nmcfly:\n  approval: approved\n  by: human-cli\n  held: true\n');
-  assert.match(cli(['approval', 'check', 'owner'], dir, inRun).stdout, /owner: одобрено владельцем, план не менялся/);
+  assert.match(cli(['approval', 'check', 'owner'], dir, inRun).stdout, /owner: одобрено владельцем, менялся ли план, неизвестно/);
   const h = cli(['approval', 'hold', 'owner', '--note', 'x'], dir, inRun);
   assert.equal(h.status, 1); assert.match(h.stderr, /Этот план одобрил владелец — возвращать не нужно[\s\S]*ветке change\/<имя> может быть старым/);
   assert.match(fs.readFileSync(new URL('../agents/reviewer.md', import.meta.url), 'utf8'), /Кем одобрено, смотри командой `mcfly approval check <имя>`/);

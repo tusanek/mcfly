@@ -4,6 +4,7 @@ import YAML from 'yaml';
 import crypto from 'node:crypto';
 import { readText, writeText, exists, truncate, dayOf } from './util.js';
 import { autoDefault } from './config.js';
+import { notProductFile } from './git.js';
 
 export const priorityOf = (change) => Number(change.mcfly?.priority ?? 100);
 /** Число отмеченных и открытых задач в тексте tasks.md. */
@@ -55,7 +56,8 @@ export function requestApproval(change, { category = 'spec', priority, now = new
 /** Категория эскалации изменения — для плана, одобряемого без запроса (доделка, 0.17.0). */
 export function writeCategory(change, category) { return writeMeta(change, { ...change.mcfly, category }); }
 export function setApproval(change, status, by, note = '', now = new Date(), { priority } = {}) {
-  return writeMeta(change, { ...settled(change.mcfly), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
+  const { owner_plan: _, ...rest } = settled(change.mcfly);
+  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: { ...ownerParts(planFiles(change)), files: Object.fromEntries(sampleMarks(path.resolve(change.dir, '../../..'), change.name)) } } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
 }
 /** Мелкое изменение: задач не больше escalation.small_change_max_tasks (0 — мелких нет). */
 export function isSmallChange(change, cfg) {
@@ -220,6 +222,40 @@ function linesIntact(change, saved) {
   const { proposal, tasks } = planText(change); const lines = tasks.split('\n');
   if (sha(proposal, 16) !== saved.proposal || lines.length !== saved.tasks.length) return false;
   return lines.every((l, i) => sha(unmark(l), 12) === saved.tasks[i] || (DONE.test(l) && noteVariants(l).some((v) => sha(unmark(v), 12) === saved.tasks[i])));
+}
+/** Файлы плана, по которым владелец решает: proposal.md и требования specs/<область>/spec.md; путь от папки изменения → текст. */
+export function planFiles(change) {
+  const out = new Map([['proposal.md', readText(path.join(change.dir, 'proposal.md'), '')]]); const specs = path.join(change.dir, 'specs');
+  if (exists(specs)) for (const f of fs.readdirSync(specs, { recursive: true }).map((x) => String(x).split(path.sep).join('/'))) if (/(^|\/)spec\.md$/.test(f)) out.set(`specs/${f}`, readText(path.join(specs, f), ''));
+  return out;
+}
+export const sampleMark = (data) => sha(data, 16);
+/**
+ * Отпечатки образцов design/samples/<имя>: страницы, стили, шрифты, картинки. Снимок страницы (01-light.png и 01-dark.png
+ * у 01.html) не в счёт: при пересъёмке он чуть меняется, а образец тот же.
+ */
+export function sampleMarks(projectDir, name) {
+  const at = path.join(projectDir, 'design', 'samples', name); const out = new Map(); if (!exists(at)) return out;
+  const names = fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
+  for (const x of names) {
+    const page = /^(\d+)-(light|dark)\.png$/.exec(x)?.[1]; const f = `design/samples/${name}/${x}`;
+    // 0.31.5: и скрипты образца — страница показывает то, что они рисуют
+    if ((notProductFile(f) || /\.js$/i.test(x)) && !(page && names.includes(`${page}.html`))) out.set(f, sampleMark(fs.readFileSync(path.join(at, x))));
+  }
+  return out;
+}
+/**
+ * 0.31.0 (F99): отпечатки того, что владелец одобряет: words — «Простыми словами» (нет раздела — весь план: его карточка и
+ * показывает), samples — образцы вместе со строками «Картинка:», specs — требования. Пробелы в конце строк и пустые строки не в счёт.
+ */
+export function ownerParts(files) {
+  const proposal = files.get('proposal.md') || '';
+  const section = (head) => { const out = []; let on = false; let fence = false; for (const l of proposal.split('\n')) { if (/^\s*```/.test(l)) fence = !fence; if (!fence && /^##\s/.test(l)) { on = head.test(l); continue; } if (on) out.push(l); } return out.join('\n'); };
+  const mark = (text) => sha(text.split('\n').map((l) => l.trimEnd()).filter(Boolean).join('\n'), 16);
+  return {
+    words: mark(section(/^##\s+Простыми словами\s*$/i) || proposal), samples: mark(section(SAMPLES_HEAD)),
+    specs: mark([...files].filter(([f]) => f !== 'proposal.md').sort(([a], [b]) => (a < b ? -1 : 1)).map(([f, text]) => `${f}\n${text}`).join('\n')),
+  };
 }
 /** Одобрить быстрым путём: решение кода по признакам плана; отпечаток плана сохраняется в метаданных. */
 export function approveFast(change, note = '', now = new Date(), { by = 'fast', followupOf = '' } = {}) {
