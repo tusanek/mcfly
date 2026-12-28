@@ -1,7 +1,7 @@
 import fs from 'node:fs'; import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ownerParts, planFiles, sampleMarks, sampleMark, readChange, holdApproval, isFastApproved } from './approvals.js';
-import { notProductFile } from './git.js';
+import { notProductFile, sampleScript, SAMPLE_PAGE } from './git.js';
 
 /**
  * 0.31.0 (F95, F99, F100): план, одобренный владельцем, изменился для него — возвращается к нему на одобрение.
@@ -51,7 +51,7 @@ export function planChange(projectDir, change) {
   try {
     for (const [f, entry] of branchChanges(projectDir, change.name)) {
       const rel = f.startsWith(at) ? f.slice(at.length) : null;
-      if (rel === null ? !notProductFile(f) : rel !== 'proposal.md' && !/^specs\/.+\/spec\.md$/.test(rel)) continue;
+      if (rel === null ? !notProductFile(f) && !/\.js$/i.test(f) : rel !== 'proposal.md' && !/^specs\/.+\/spec\.md$/.test(rel)) continue;
       const [mode, id] = (entry || '').split(' ');
       if (entry && !mode.startsWith('100')) throw new Error(`в ветке вместо файла плана ссылка: ${f}`);
       const data = entry ? must(projectDir, ['cat-file', 'blob', id], 'buffer') : null;
@@ -61,6 +61,9 @@ export function planChange(projectDir, change) {
       if (rel === null) { if (data) marks.set(f, sampleMark(data)); else marks.delete(f); } else if (data) files.set(rel, data.toString('utf8')); else files.delete(rel);
     }
   } catch (e) { return { changed: [], known: true, moves, error: `${e.message}. Не реализуйте и не сливайте изменение, пока сверка не пройдёт.` }; }
+  // Скрипт, который не подключает ни одна страница образца, — код: в main его несёт ветка после ревью, а не возврат плана
+  const pages = [...marks.keys()].filter((f) => SAMPLE_PAGE.test(f)).map((f) => (moves.get(f) ?? fs.readFileSync(path.join(projectDir, f))).toString('utf8'));
+  for (const f of moves.keys()) if (/^design\/.*\.js$/i.test(f) && !sampleScript(f, change.name, pages)) moves.delete(f);
   const now = ownerParts(files);
   // Образец, который был при одобрении, подменён или удалён; новые видны по разделу образцов в proposal.md
   const swapped = Object.entries(saved.files || {}).some(([f, mark]) => marks.get(f) !== mark);

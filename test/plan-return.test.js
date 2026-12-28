@@ -133,3 +133,9 @@ test('0.31.0: страница, которая не образец (не NN.html
   const x = sampled(); x.commit('main', { [`${S}/note.html`]: 'a' }); setApproval(x.c(), 'approved', 'telegram');
   assert.equal(x.c().mcfly.owner_plan.files[`${S}/note.html`], undefined);
 });
+test('0.31.5: скрипт образца изменили в ветке — план возвращается; неподключённый скрипт в main не переносится', () => {
+  const x = sampled(); x.commit('main', { [`${S}/01.html`]: '<script src="chart.js"></script>', [`${S}/chart.js`]: '1' }); setApproval(x.c(), 'approved', 'telegram');
+  git(x.dir, 'add', '.'); git(x.dir, 'commit', '-q', '-m', 'ещё раз'); git(x.dir, 'branch', '-f', 'change/demo');
+  x.commit('change/demo', { [`${S}/chart.js`]: '2', [`${S}/stray.js`]: 'x' });
+  assert.equal(x.cli('check', 'demo').status, 1); assert.equal(x.read(`${S}/chart.js`), '2'); assert.equal(fs.existsSync(path.join(x.dir, S, 'stray.js')), false);
+});

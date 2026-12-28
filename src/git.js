@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { countTasks } from './approvals.js';
 
@@ -89,7 +88,7 @@ export function branchSha(projectDir, branch) { return git(projectDir, ['rev-par
  * design/samples/<изменение>/NN.html и картинки PNG/JPG (mcfly samples shoot). Прочее в design/samples/ (скрипты и т. п.) — код:
  * иначе через эту папку код попадал бы в main мимо владельца и ревью.
  * 0.28.10 (F85, F87): образец самодостаточен и грузит файлы своей папки — стили (.css), шрифты (.ttf, .otf, .woff, .woff2)
- * и картинки (.gif, .webp, .svg) рядом с NN.html тоже не код. Скрипты (.js) — код, кроме подключённых страницей (isSampleScript).
+ * и картинки (.gif, .webp, .svg) рядом с NN.html тоже не код. Скрипты (.js) — код, кроме подключённых страницей (sampleScript).
  */
 const SAMPLE_FILE = /^design\/samples\/(telegram-chat\.html|[^/]+\/(\d+\.html|[^/]+\.(png|jpe?g|gif|webp|svg|css|ttf|otf|woff2?)))$/i;
 export const notProductFile = (f) => /^(openspec|mcfly)\//.test(f) || SAMPLE_FILE.test(f);
@@ -98,11 +97,15 @@ export const notProductFile = (f) => /^(openspec|mcfly)\//.test(f) || SAMPLE_FIL
  * 0.31.5 (F101): скрипт design/samples/<изменение>/<имя>.js — часть образца, если его подключает страница той же папки
  * (<script src="…">). Остальные скрипты — код: иначе через папку образцов код попадал бы в main мимо владельца и ревью.
  */
-function isSampleScript(projectDir, f) {
-  const m = /^(design\/samples\/[^/]+)\/([^/]+\.js)$/i.exec(f); if (!m) return false;
-  const at = path.join(projectDir, m[1]); let pages = [];
-  try { pages = fs.readdirSync(at).filter((x) => /^\d+\.html$/i.test(x)); } catch { return false; }
-  return pages.some((x) => [...fs.readFileSync(path.join(at, x), 'utf8').matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']?(?:\.\/)?([^"'?#\s>]+)/gi)].some((s) => s[1] === m[2]));
+export function sampleScript(f, name, pages) {
+  const at = `design/samples/${name}/`; if (!f.startsWith(at) || !/^[^/]+\.js$/i.test(f.slice(at.length))) return false;
+  return pages.some((html) => [...html.replace(/<!--[\s\S]*?(-->|$)/g, '').matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']?(?:\.\/)?([^"'?#\s>]+)/gi)].some((s) => s[1] === f.slice(at.length)));
+}
+export const SAMPLE_PAGE = /^design\/samples\/[^/]+\/\d+\.html$/i;
+/** Страницы образцов изменения из последнего коммита — не с диска: незакоммиченная правка скрипт не оправдывает. */
+function committedPages(projectDir, name) {
+  const list = git(projectDir, ['ls-tree', '--name-only', '-z', 'HEAD', '--', `design/samples/${name}/`]) || '';
+  return list.split('\0').filter((f) => SAMPLE_PAGE.test(f)).map((f) => git(projectDir, ['show', `HEAD:${f}`]) || '');
 }
 /**
  * 0.28.5 (F19): файлы вне openspec/ и mcfly/ в коммитах плана — коммитах, которые трогали openspec/changes/<имя>.
@@ -112,11 +115,11 @@ export function planCodeFiles(projectDir, name) {
   // 0.28.9: null — git не ответил; тогда прежняя пометка остаётся (пустой список её снял бы)
   const log = git(projectDir, ['log', '--format=%H', '--', `openspec/changes/${name}`]);
   if (log === null) return null;
-  const out = new Set();
+  const out = new Set(); const pages = committedPages(projectDir, name);
   for (const sha of log.split('\n').filter(Boolean)) {
     const files = git(projectDir, ['show', '--name-only', '--format=', sha]);
     if (files === null) return null;
-    for (const f of files.split('\n').filter(Boolean)) if (!notProductFile(f) && !isSampleScript(projectDir, f)) out.add(f);
+    for (const f of files.split('\n').filter(Boolean)) if (!notProductFile(f) && !sampleScript(f, name, pages)) out.add(f);
   }
   return [...out].sort();
 }

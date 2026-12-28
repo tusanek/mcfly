@@ -239,7 +239,8 @@ export function sampleMarks(projectDir, name) {
   const names = fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
   for (const x of names) {
     const page = /^(\d+)-(light|dark)\.png$/.exec(x)?.[1]; const f = `design/samples/${name}/${x}`;
-    if (notProductFile(f) && !(page && names.includes(`${page}.html`))) out.set(f, sampleMark(fs.readFileSync(path.join(at, x))));
+    // 0.31.5: и скрипты образца — страница показывает то, что они рисуют
+    if ((notProductFile(f) || /\.js$/i.test(x)) && !(page && names.includes(`${page}.html`))) out.set(f, sampleMark(fs.readFileSync(path.join(at, x))));
   }
   return out;
 }
