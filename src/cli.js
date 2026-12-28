@@ -527,7 +527,7 @@ export async function main(argv) {
         // 0.24.3 (F63): ревьюер читал .openspec.yaml из ветки изменения — там ещё «by: followup», а владелец уже одобрил план в main
         // 0.31.0: план уже ждёт владельца — пояснение можно дописать
         if (c.mcfly.approval === 'pending' && c.mcfly.held && values.note) { holdApproval(c, values.note, now); log(`${c.name}: пояснение для владельца обновлено, план ждёт его одобрения.`); return commitMeta(`chore(${c.name}): пояснение к возврату`); }
-        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? '. Этот план одобрил владелец${diff.known ? ', для него в плане ничего не изменилось' : ''} — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым' : ''}`); return 1; }
+        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? `. Этот план одобрил владелец${diff.known ? ', для него в плане ничего не изменилось' : ''} — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым` : ''}`); return 1; }
         holdApproval(c, values.note || '', now);
         appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} возвращено на одобрение владельца\n${values.note || '(без причины)'}\n`);
         log(`${c.name}: ждёт одобрения владельца. Не реализуйте и не сливайте его до одобрения.`); return commitMeta(`chore(${c.name}): возвращено на одобрение`);

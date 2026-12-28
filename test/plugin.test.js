@@ -216,3 +216,9 @@ test('0.30.5 (F92): оборванный по времени полный наб
   assert.match(t, /оборвался по времени \(код 143, «Command timed out»\)/);
   assert.match(t, /вердикт не записывай/);
 });
+test('0.31.1 (F97): общие фоновые процессы сборки роль не останавливает', () => {
+  const skill = read('skills', 'mcfly-process', 'SKILL.md');
+  assert.match(skill, /Общие фоновые процессы сборки не останавливай/);
+  assert.match(skill, /даже если правила проекта велят/);
+  for (const f of ['tester', 'reviewer', 'developer', 'devops']) assert.match(read('agents', `${f}.md`), /общие фоновые процессы сборки не останавливай/i, f);
+});
