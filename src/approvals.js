@@ -56,7 +56,7 @@ export function requestApproval(change, { category = 'spec', priority, now = new
 export function writeCategory(change, category) { return writeMeta(change, { ...change.mcfly, category }); }
 export function setApproval(change, status, by, note = '', now = new Date(), { priority } = {}) {
   const { owner_plan: _, ...rest } = settled(change.mcfly);
-  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: ownerParts(planFiles(change)) } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
+  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: { ...ownerParts(planFiles(change)), files: Object.fromEntries(sampleMarks(path.resolve(change.dir, '../../..'), change.name)) } } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
 }
 /** Мелкое изменение: задач не больше escalation.small_change_max_tasks (0 — мелких нет). */
 export function isSmallChange(change, cfg) {
@@ -226,6 +226,20 @@ function linesIntact(change, saved) {
 export function planFiles(change) {
   const out = new Map([['proposal.md', readText(path.join(change.dir, 'proposal.md'), '')]]); const specs = path.join(change.dir, 'specs');
   if (exists(specs)) for (const f of fs.readdirSync(specs, { recursive: true }).map((x) => String(x).split(path.sep).join('/'))) if (/(^|\/)spec\.md$/.test(f)) out.set(`specs/${f}`, readText(path.join(specs, f), ''));
+  return out;
+}
+export const sampleMark = (data) => sha(data, 16);
+/**
+ * Отпечатки образцов design/samples/<имя>: страницы NN.html и картинки без своей страницы. Снимок страницы (01-light.png у 01.html)
+ * не в счёт: при пересъёмке он чуть меняется, а образец тот же.
+ */
+export function sampleMarks(projectDir, name) {
+  const at = path.join(projectDir, 'design', 'samples', name); const out = new Map(); if (!exists(at)) return out;
+  const names = fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
+  for (const f of names) {
+    const page = /^(\d+)[-.]/.exec(f)?.[1];
+    if (/\.html$/i.test(f) || (/\.(png|jpe?g)$/i.test(f) && !(page && names.includes(`${page}.html`)))) out.set(`design/samples/${name}/${f}`, sampleMark(fs.readFileSync(path.join(at, f))));
+  }
   return out;
 }
 /**

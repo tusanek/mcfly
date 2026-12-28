@@ -80,3 +80,45 @@ test('0.31.0: план одобрен до 0.31.0 — отпечатка нет,
   fs.writeFileSync(path.join(dir, DIR, '.openspec.yaml'), 'schema: spec-driven\nmcfly:\n  approval: approved\n  by: telegram\n');
   const r = cli('check', 'demo'); assert.equal(r.status, 0); assert.match(r.stdout, /менялся ли план, неизвестно/);
 });
+const S = 'design/samples/demo';
+/** Проект, где одобрен план с образцом design/samples/demo/01.html и картинкой. */
+function sampled() {
+  const x = project({ approve: false });
+  x.commit('main', { [`${S}/01.html`]: '<p>да</p>', [`${S}/01-light.png`]: 'png1', [`${S}/photo.png`]: 'фото' });
+  setApproval(x.c(), 'approved', 'telegram');
+  git(x.dir, 'add', '.'); git(x.dir, 'commit', '-q', '-m', 'одобрено'); git(x.dir, 'branch', '-f', 'change/demo');
+  return x;
+}
+test('0.31.0: образец подменили без правки proposal.md — план возвращается владельцу', () => {
+  for (const files of [{ [`${S}/01.html`]: '<p>другое</p>' }, { [`${S}/photo.png`]: 'другое фото' }]) {
+    const { cli, commit, c } = sampled(); commit('change/demo', files);
+    assert.equal(cli('check', 'demo').status, 1); assert.match(c().mcfly.note, /образцы/);
+  }
+});
+test('0.31.0: образец, который был при одобрении, удалён — план возвращается', () => {
+  const { cli, dir } = sampled();
+  git(dir, 'rm', '-q', `${S}/01.html`); git(dir, 'commit', '-q', '-m', 'удалён');
+  assert.equal(cli('check', 'demo').status, 1);
+});
+test('0.31.0: пересняли картинку того же образца или добавили новую — владельца не беспокоим', () => {
+  const { cli, commit } = sampled(); commit('change/demo', { [`${S}/01-light.png`]: 'png2', [`${S}/02-light.png`]: 'png' });
+  const r = cli('check', 'demo'); assert.equal(r.status, 0, r.stderr);
+});
+test('0.31.0: ссылка вместо файла плана в ветке — check отказывает, в main ничего не пишет', () => {
+  const { cli, dir, c } = project();
+  git(dir, 'checkout', '-q', 'change/demo'); fs.rmSync(path.join(dir, DIR, 'proposal.md')); fs.symlinkSync('/etc/hosts', path.join(dir, DIR, 'proposal.md'));
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'ссылка'); git(dir, 'checkout', '-q', 'main');
+  const r = cli('check', 'demo'); assert.equal(r.status, 1); assert.match(r.stderr, /ссылка/); assert.equal(c().mcfly.approval, 'approved');
+});
+test('0.31.0: ветка без общей истории с main — сверить нельзя, check отказывает', () => {
+  const { cli, dir } = project();
+  git(dir, 'branch', '-D', 'change/demo'); const id = git(dir, 'commit-tree', '-m', 'x', 'HEAD^{tree}'); const sha = String(id?.stdout ?? id).trim();
+  git(dir, 'branch', 'change/demo', sha);
+  const r = cli('check', 'demo'); assert.equal(r.status, 1); assert.match(r.stderr, /сверить/);
+});
+test('0.31.0: каталог образцов в main — ссылка наружу: возврат туда не пишет', () => {
+  const { cli, dir, commit, c } = project(); const out = fs.mkdtempSync(path.join(path.dirname(dir), 'out-'));
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Иначе.'), [`${S}/02.html`]: '<p>02</p>' });
+  fs.mkdirSync(path.join(dir, 'design/samples'), { recursive: true }); fs.symlinkSync(out, path.join(dir, S));
+  const r = cli('check', 'demo'); assert.equal(r.status, 1); assert.match(r.stderr, /ссылк/); assert.deepEqual(fs.readdirSync(out), []); assert.equal(c().mcfly.approval, 'approved');
+});

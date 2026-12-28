@@ -364,6 +364,7 @@ export async function main(argv) {
       if (!c) { console.error(`Изменение не найдено: ${rest[0] || '(имя не указано)'}`); return 1; }
       // 0.31.0 (F95, F99, F100): одобренный владельцем план изменился для него — check, hold и request возвращают его владельцу
       const diff = ['check', 'hold', 'request'].includes(sub) ? planChange(projectDir, c) : { changed: [], known: false };
+      if (diff.error) { console.error(`${c.name}: ${diff.error}`); return 1; }
       if (diff.changed.length) {
         const r = returnPlan(projectDir, c, diff, values.note || '', now);
         if (r.error) { console.error(`${c.name}: ${r.error}`); return 1; }
