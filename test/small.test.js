@@ -232,3 +232,13 @@ test('0.31.3: доделка с кодом в коммите плана — ро
   git(x.dir, 'add', '.'); git(x.dir, 'commit', '-q', '-m', 'план с кодом');
   assert.equal(cli(['approval', 'request', 'tail', '--followup', 'net-takogo', '--idea', 'I1'], x.dir, inRun).status, 1); assert.equal(x.idea().status, 'proposed');
 });
+test('0.31.3: ideas done не отменяет отказ владельца и не закрывает пункт по доделке, сделавшей только часть', () => {
+  const x = followupIdea(); assert.equal(cli(['approval', 'request', 'tail', '--followup', 'parent', '--idea', 'I1'], x.dir, inRun).status, 0);
+  const d = loadIdeas(x.p); assert.equal(closeIdea(d, 'I1').error, null); assert.equal(d.ideas[0].by_followup, undefined);
+  d.ideas[0].by_followup = true; saveIdeas(x.p, d); // и со старой пометкой в файле
+  const meta = { schema: 'spec-driven', mcfly: { approval: 'approved', by: 'followup', idea: 'I1' } };
+  archive(x.dir, 'late', { proposal: QUIET, meta });
+  assert.equal(cli(['ideas', 'done', 'I1', '--change', 'late'], x.dir, inRun).status, 1); assert.equal(x.idea().status, 'rejected');
+  const y = followupIdea(); archive(y.dir, 'half', { proposal: `${QUIET}\nЧасть 1 из 2\n`, meta });
+  assert.equal(cli(['ideas', 'done', 'I1', '--change', 'half'], y.dir, inRun).status, 1); assert.equal(y.idea().status, 'proposed');
+});

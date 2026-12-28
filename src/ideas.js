@@ -485,7 +485,7 @@ export function closeIdea(data, id, note = '', now = new Date()) {
   // 0.26.2 (F68): у пункта, сделанного частями, сделанное остаётся: «Закрыть» — пункт сделан последней готовой частью, остальные не нужны
   if (idea.status === 'taken' && idea.parts?.length) Object.assign(idea, { status: 'done', change: idea.parts.at(-1), decided_at: now.toISOString(), done_note: note || `владелец закрыл после части ${idea.parts.length}: следующие не нужны` });
   else Object.assign(idea, { status: 'rejected', decided_at: now.toISOString(), reject_note: note || 'закрыто владельцем без работы' });
-  clearHold(idea);
+  clearHold(idea); delete idea.by_followup;
   return { idea, error: null };
 }
 /**
@@ -500,7 +500,7 @@ export function closeIdeaByChange(data, id, change, changesDir, now = new Date()
   const name = String(change || '');
   // 0.31.3 (F102): пункт, который владелец не брал, закрывает только доделка из архива, чей план называет этот пункт
   const own = ['taken', 'planned'].includes(idea.status) && !idea.by_followup;
-  const byFollowup = !own && (idea.by_followup || !followupIdeaBlock(data, id, cfg, now)) && followupNames(changesDir, name, idea.id);
+  const byFollowup = !own && ((idea.by_followup && idea.status === 'planned') || !followupIdeaBlock(data, id, cfg, now)) && followupNames(changesDir, name, idea.id) && !partOf(changesDir, name);
   if (!own && !byFollowup) return { idea, error: `пункт не взят владельцем (статус: ${IDEA_STATUS_RU[idea.status] || idea.status})` };
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return { idea, error: 'нужно имя изменения (латиница, цифры, дефис)' };
   if (!isArchived(changesDir, name)) return { idea, error: `изменения ${name} нет в архиве: закрыть пункт можно только по завершённому изменению` };
