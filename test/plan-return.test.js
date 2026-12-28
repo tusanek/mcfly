@@ -1,0 +1,82 @@
+// 0.31.0 (F95, F99, F100): план, одобренный владельцем, изменился для него — возвращается к нему на одобрение.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs'; import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { paths } from '../src/state.js';
+import { listChanges, setApproval, isAutoApprovable } from '../src/approvals.js';
+import { cfg, bareProject, addChange, gitRepo, git } from './helpers.js';
+
+const bin = path.resolve('bin/mcfly');
+const PLAN = (words, sample = 'Готово', why = 'Нужно.') => `# План\n\n## Why\n${why}\n\n## Простыми словами\n${words}\n\n## Как это будет выглядеть\n### Ответ\n\`\`\`\n${sample}\n\`\`\`\n`;
+const SPEC = (then) => `## ADDED Requirements\n### Requirement: Ответ\nСистема SHALL отвечать.\n\n#### Scenario: Ответ\n- **WHEN** нажата кнопка\n- **THEN** ${then}\n`;
+const DIR = 'openspec/changes/demo';
+/** Проект с одобренным владельцем планом demo и веткой change/demo. */
+function project({ approve = true } = {}) {
+  const dir = gitRepo(bareProject()); const p = paths(dir);
+  addChange(dir, 'demo', { proposal: PLAN('Кнопка отвечает.') });
+  fs.mkdirSync(path.join(dir, DIR, 'specs/bot'), { recursive: true }); fs.writeFileSync(path.join(dir, DIR, 'specs/bot/spec.md'), SPEC('ответ «Готово»'));
+  const c = () => listChanges(p.openspecChanges)[0];
+  if (approve) setApproval(c(), 'approved', 'telegram');
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план'); git(dir, 'branch', 'change/demo');
+  const cli = (...args) => spawnSync(process.execPath, [bin, 'approval', ...args, '--project', dir], { encoding: 'utf8', env: { ...process.env, MCFLY_PROJECT_DIR: '', MCFLY_RUN_ID: 'r' } });
+  const commit = (branch, files) => {
+    git(dir, 'checkout', '-q', branch);
+    for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
+    git(dir, 'add', ...Object.keys(files)); git(dir, 'commit', '-q', '-m', 'правка');
+    if (branch !== 'main') git(dir, 'checkout', '-q', 'main');
+  };
+  return { dir, p, c, cli, commit, read: (f) => fs.readFileSync(path.join(dir, f), 'utf8') };
+}
+
+test('0.31.0: план не менялся — check проходит, hold отвечает, что возвращать нечего', () => {
+  const { cli, c } = project();
+  const r = cli('check', 'demo'); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /одобрено владельцем, план не менялся/);
+  assert.equal(cli('hold', 'demo', '--note', 'x').status, 1); assert.equal(c().mcfly.approval, 'approved');
+});
+test('0.31.0: в ветке изменилось требование — check возвращает план владельцу и переносит его текст в main', () => {
+  const { cli, c, commit, read } = project();
+  commit('change/demo', { [`${DIR}/specs/bot/spec.md`]: SPEC('ответ «Готово» и звук') });
+  const r = cli('check', 'demo');
+  assert.equal(r.status, 1); assert.match(r.stderr, /изменился после одобрения владельца/); assert.match(r.stderr, /закоммить/i);
+  assert.equal(c().mcfly.approval, 'pending'); assert.equal(c().mcfly.held, true); assert.equal(isAutoApprovable(c(), cfg), false, 'молчанием не одобряется');
+  assert.match(c().mcfly.note, /как приложение себя ведёт/);
+  assert.match(read(`${DIR}/specs/bot/spec.md`), /и звук/);
+});
+test('0.31.0: новый образец в ветке — hold с пояснением показывает владельцу новый план вместе с картинкой', () => {
+  const { cli, c, commit, dir } = project();
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает.', 'Готово\n[Отменить]'), 'design/samples/demo/02.html': '<p>02</p>' });
+  const r = cli('hold', 'demo', '--note', 'Добавлена кнопка «Отменить»'); assert.equal(r.status, 0, r.stderr);
+  assert.match(c().mcfly.note, /Добавлена кнопка «Отменить»/); assert.match(c().proposal, /\[Отменить\]/);
+  assert.equal(fs.readFileSync(path.join(dir, 'design/samples/demo/02.html'), 'utf8'), '<p>02</p>');
+});
+test('0.31.0: владелец одобрил изменённый план — check проходит, ветка не мешает', () => {
+  const { cli, c, commit, dir } = project();
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает и звенит.') });
+  assert.equal(cli('check', 'demo').status, 1);
+  setApproval(c(), 'approved', 'telegram'); git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'одобрено');
+  const r = cli('check', 'demo'); assert.equal(r.status, 0, r.stderr);
+});
+test('0.31.0: план изменили прямо в main — request возвращает его владельцу', () => {
+  const { cli, c, commit } = project();
+  commit('main', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает дважды.') });
+  const r = cli('request', 'demo'); assert.equal(r.status, 0, r.stderr);
+  assert.equal(c().mcfly.approval, 'pending'); assert.equal(c().mcfly.held, true);
+});
+test('0.31.0: техническая правка плана владельца не беспокоит', () => {
+  const { cli, commit } = project();
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает.', 'Готово', 'Нужно, и вот почему.'), [`${DIR}/design.md`]: 'как устроено', [`${DIR}/tasks.md`]: '- [x] первая\n- [x] нулевая\n- [ ] третья\n' });
+  const r = cli('check', 'demo'); assert.equal(r.status, 0, r.stderr);
+});
+test('0.31.0: в main незакоммиченная правка плана — возврат её не затирает', () => {
+  const { cli, commit, dir, read } = project();
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Из ветки.') });
+  fs.writeFileSync(path.join(dir, DIR, 'proposal.md'), PLAN('Правка владельца.'));
+  const r = cli('check', 'demo'); assert.equal(r.status, 1); assert.match(r.stderr, /незакоммиченн/);
+  assert.match(read(`${DIR}/proposal.md`), /Правка владельца/);
+});
+test('0.31.0: план одобрен до 0.31.0 — отпечатка нет, check проходит и говорит об этом', () => {
+  const { cli, dir } = project({ approve: false });
+  fs.writeFileSync(path.join(dir, DIR, '.openspec.yaml'), 'schema: spec-driven\nmcfly:\n  approval: approved\n  by: telegram\n');
+  const r = cli('check', 'demo'); assert.equal(r.status, 0); assert.match(r.stdout, /менялся ли план, неизвестно/);
+});

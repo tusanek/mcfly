@@ -55,7 +55,8 @@ export function requestApproval(change, { category = 'spec', priority, now = new
 /** Категория эскалации изменения — для плана, одобряемого без запроса (доделка, 0.17.0). */
 export function writeCategory(change, category) { return writeMeta(change, { ...change.mcfly, category }); }
 export function setApproval(change, status, by, note = '', now = new Date(), { priority } = {}) {
-  return writeMeta(change, { ...settled(change.mcfly), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
+  const { owner_plan: _, ...rest } = settled(change.mcfly);
+  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: ownerParts(planFiles(change)) } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
 }
 /** Мелкое изменение: задач не больше escalation.small_change_max_tasks (0 — мелких нет). */
 export function isSmallChange(change, cfg) {
@@ -220,6 +221,26 @@ function linesIntact(change, saved) {
   const { proposal, tasks } = planText(change); const lines = tasks.split('\n');
   if (sha(proposal, 16) !== saved.proposal || lines.length !== saved.tasks.length) return false;
   return lines.every((l, i) => sha(unmark(l), 12) === saved.tasks[i] || (DONE.test(l) && noteVariants(l).some((v) => sha(unmark(v), 12) === saved.tasks[i])));
+}
+/** Файлы плана, по которым владелец решает: proposal.md и требования specs/<область>/spec.md; путь от папки изменения → текст. */
+export function planFiles(change) {
+  const out = new Map([['proposal.md', readText(path.join(change.dir, 'proposal.md'), '')]]); const specs = path.join(change.dir, 'specs');
+  if (exists(specs)) for (const f of fs.readdirSync(specs, { recursive: true }).map((x) => String(x).split(path.sep).join('/'))) if (/(^|\/)spec\.md$/.test(f)) out.set(`specs/${f}`, readText(path.join(specs, f), ''));
+  return out;
+}
+/**
+ * 0.31.0 (F99): отпечатки того, что владелец одобряет: words — «Простыми словами» (нет раздела — весь план: его карточка и
+ * показывает), samples — образцы без строк «Картинка:», specs — требования. Пробелы в конце строк и пустые строки не в счёт.
+ */
+export function ownerParts(files) {
+  const lines = (files.get('proposal.md') || '').split('\n'); const skip = picturesInSamples(lines);
+  const proposal = lines.filter((_, i) => !skip.has(i)).join('\n');
+  const section = (head) => { const out = []; let on = false; let fence = false; for (const l of proposal.split('\n')) { if (/^\s*```/.test(l)) fence = !fence; if (!fence && /^##\s/.test(l)) { on = head.test(l); continue; } if (on) out.push(l); } return out.join('\n'); };
+  const mark = (text) => sha(text.split('\n').map((l) => l.trimEnd()).filter(Boolean).join('\n'), 16);
+  return {
+    words: mark(section(/^##\s+Простыми словами\s*$/i) || proposal), samples: mark(section(SAMPLES_HEAD)),
+    specs: mark([...files].filter(([f]) => f !== 'proposal.md').sort(([a], [b]) => (a < b ? -1 : 1)).map(([f, text]) => `${f}\n${text}`).join('\n')),
+  };
 }
 /** Одобрить быстрым путём: решение кода по признакам плана; отпечаток плана сохраняется в метаданных. */
 export function approveFast(change, note = '', now = new Date(), { by = 'fast', followupOf = '' } = {}) {

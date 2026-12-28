@@ -14,6 +14,7 @@ import { pullAnswers, pollAnswers } from './pull.js';
 import { buildContext, isMcflyProject, hasProduct } from './context.js';
 import { loadQuestions, saveQuestions, addQuestion, expireQuestions, openQuestions } from './questions.js';
 import { branchProgress, commitPaths, planCodeFiles } from './git.js';
+import { planChange, returnPlan } from './plan-return.js';
 import { oversizeInChange, condenseCheck } from './specs.js';
 import { listChanges, requestApproval, markPlanCode, setApproval, pendingApprovals, setPause, clearPause, moveFirst, firstPriority, fastTrackBlock, isFastApproved, holdApproval, approveFast, fastPlanIntact, followupBlock, fastKind, writeCategory, priorityOf, markNoSpecs, proposalSamples, visibleNoDeltas, sampleImage } from './approvals.js';
 import { checkVerdict, printVerdict } from './verdicts.js';
@@ -81,8 +82,8 @@ const HELP = `mcfly — комплект ИИ-команды разработк�
   approval pause <изменение> --until <ГГГГ-ММ-ДД> [--note <t>] | approval resume <изменение>
                                                   отложить одобренное изменение до даты (команда не берёт) / вернуть в работу
   approval first <изменение>                      изменение — первым в очереди (в прогоне запрещено)
-  approval hold <изменение> [--note <t>]          вернуть на одобрение владельца план, одобренный быстрым путём (можно в прогоне)
-  approval check <изменение>                      одобрено ли изменение и не менялся ли план после быстрого одобрения (перед слиянием)
+  approval hold <изменение> [--note <t>]          вернуть на одобрение владельца план, одобренный быстрым путём или изменившийся после его одобрения (можно в прогоне)
+  approval check <изменение>                      одобрено ли изменение и не менялся ли план после одобрения, в main и в ветке (перед реализацией и слиянием); изменился — вернёт владельцу
   approval list
   shift start <изменение> | shift merge           дневная работа в ветке shift/<изменение>-… и её слияние в change/<изменение>
   shift write [--file <путь>] | shift auto [--kind day|night]   записать передачу смены / показать авто-передачу
@@ -360,6 +361,17 @@ export async function main(argv) {
       if (sub === 'list') { for (const c of changes) log(`${c.name}: ${c.mcfly.approval || 'не запрошено'} (${c.mcfly.category || '-'})`); return 0; }
       const c = changes.find((x) => x.name === rest[0]);
       if (!c) { console.error(`Изменение не найдено: ${rest[0] || '(имя не указано)'}`); return 1; }
+      // 0.31.0 (F95, F99, F100): одобренный владельцем план изменился для него — check, hold и request возвращают его владельцу
+      const diff = ['check', 'hold', 'request'].includes(sub) ? planChange(projectDir, c) : { changed: [], known: false };
+      if (diff.changed.length) {
+        const r = returnPlan(projectDir, c, diff, values.note || '', now);
+        if (r.error) { console.error(`${c.name}: ${r.error}`); return 1; }
+        appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} возвращено на одобрение владельца\n${r.change.mcfly.note}\n`);
+        const files = [path.relative(projectDir, path.join(c.dir, '.openspec.yaml')), ...r.files];
+        const said = `${c.name}: план изменился после одобрения владельца (${diff.changed.join(', ')}) — ждёт его кнопки. Не реализуйте и не сливайте его до одобрения.${r.files.length ? ' Текст плана перенесён из ветки в main: владелец видит план из main.' : ''} Закоммитьте в main: ${files.join(', ')}.${values.note ? '' : ` Напишите владельцу, что именно изменилось: mcfly approval hold ${c.name} --note "<одной фразой, на «вы»>".`}`;
+        if (sub === 'check') { console.error(said); return 1; }
+        log(said); return 0;
+      }
       if (sub === 'request') {
         const category = values.category || 'spec';
         if (!isCategory(cfg, category)) { console.error(`Неизвестная категория "${category}". Допустимо: ${Object.keys(cfg.escalation.categories).join(', ')}`); return 1; }
@@ -508,12 +520,14 @@ export async function main(argv) {
         }
         if (c.mcfly.approval !== 'approved') { console.error(`${c.name}: не одобрено (${c.mcfly.approval || 'не запрошено'}) — не реализуйте и не сливайте его.`); return 1; }
         // 0.24.3 (F63): кем одобрено — по состоянию в main; .openspec.yaml в ветке change/<имя> может остаться старым
-        log(`${c.name}: одобрено ${isFastApproved(c) ? `без владельца (${c.mcfly.by === 'followup' ? 'доделка' : 'быстрый путь'})` : 'владельцем'}, план не менялся.`); return 0;
+        log(`${c.name}: одобрено ${isFastApproved(c) ? `без владельца (${c.mcfly.by === 'followup' ? 'доделка' : 'быстрый путь'})` : 'владельцем'}, ${isFastApproved(c) || diff.known ? 'план не менялся' : 'менялся ли план, неизвестно: одобрен до mcfly 0.31.0'}.`); return 0;
       }
       if (sub === 'hold') {
         // 0.16.0: страховка быстрого пути — команда может только ужесточить: вернуть план на одобрение владельца
         // 0.24.3 (F63): ревьюер читал .openspec.yaml из ветки изменения — там ещё «by: followup», а владелец уже одобрил план в main
-        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? '. Этот план одобрил владелец — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым' : ''}`); return 1; }
+        // 0.31.0: план уже ждёт владельца — пояснение можно дописать
+        if (c.mcfly.approval === 'pending' && c.mcfly.held && values.note) { holdApproval(c, values.note, now); log(`${c.name}: пояснение для владельца обновлено, план ждёт его одобрения.`); return commitMeta(`chore(${c.name}): пояснение к возврату`); }
+        if (!isFastApproved(c)) { console.error(`${c.name}: вернуть на одобрение можно только план, одобренный без владельца (быстрый путь или доделка)${c.mcfly.approval === 'approved' ? '. Этот план одобрил владелец${diff.known ? ', для него в плане ничего не изменилось' : ''} — возвращать не нужно. Кем одобрено, показывает mcfly approval check <имя> (состояние в main); .openspec.yaml в ветке change/<имя> может быть старым' : ''}`); return 1; }
         holdApproval(c, values.note || '', now);
         appendText(p.answers, `\n## ${fmtLocal(now)} — ${c.name} возвращено на одобрение владельца\n${values.note || '(без причины)'}\n`);
         log(`${c.name}: ждёт одобрения владельца. Не реализуйте и не сливайте его до одобрения.`); return commitMeta(`chore(${c.name}): возвращено на одобрение`);
