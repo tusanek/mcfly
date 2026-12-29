@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { countTasks, samplePlaces, inPlaces } from './approvals.js';
+import { countTasks, isPaused, samplePlaces, inPlaces } from './approvals.js';
 
 /** stdout git или null, если команда не удалась (не репозиторий, нет ветки и т. п.). */
 function git(dir, args) {
@@ -66,6 +66,16 @@ export function branchTasks(projectDir, name) { return git(projectDir, ['show', 
 export function branchProgress(projectDir, name) {
   const tasks = branchTasks(projectDir, name);
   return tasks === null ? null : countTasks(tasks);
+}
+
+/**
+ * 0.31.7: одобренные изменения, влитые в main, но не заархивированные: прогон оборвался между слиянием и архивацией, и полный
+ * набор на main мог не закончиться. Задачи в main закрыты все, невлитой ветки change/<имя> нет.
+ */
+export function mergedOpen(projectDir, changes, now = new Date()) {
+  if (git(projectDir, ['rev-parse', '--verify', '-q', 'HEAD']) === null) return [];
+  return changes.filter((c) => c.mcfly.approval === 'approved' && c.tasksDone > 0 && c.tasksOpen === 0 && !isPaused(c, now)
+    && (branchSha(projectDir, `refs/heads/change/${c.name}`) === null || git(projectDir, ['merge-base', '--is-ancestor', `refs/heads/change/${c.name}`, 'HEAD']) !== null));
 }
 
 /** Дневная работа: ветки shift/<изменение>-…, коммиты сверх change/<изменение> и незакоммиченное в их worktree. */
