@@ -11,6 +11,7 @@ import { currentRun } from './runner.js';
 import { MCFLY_ROOT } from './prompt.js';
 import { ensureDir, readJson, pad2, truncate } from './util.js';
 import { listChanges, approvedWithWork, pendingApprovals } from './approvals.js';
+import { mergedOpen } from './git.js';
 import { summaryKeyboard, summaryRetryDue } from './summary.js';
 import { enqueueNotice, flushNotices } from './notices.js';
 import { autoApproveAndStart, runQuotaWarning } from './chain.js';
@@ -122,7 +123,7 @@ export async function pullAnswers({ projectDir, cfg, p, log = console.log, teleg
       // «запусти всё равно» — запустить, например чтобы команда прочла заметку.
       const changes = listChanges(p.openspecChanges); const pend = pendingApprovals(changes);
       // Взятый пункт списка (0.7.0) — работа для прогона: он спланирует его, даже если другое изменение ждёт одобрения.
-      if (!FORCE_RE.test(text) && !approvedWithWork(changes).length && pend.length && !ideasBrief(p, cfg)?.taken.length) {
+      if (!FORCE_RE.test(text) && !approvedWithWork(changes).length && !mergedOpen(projectDir, changes).length && pend.length && !ideasBrief(p, cfg)?.taken.length) {
         wantKeyboard = true;
         return `⏸ Прогон не запущен: работы нет, ждёт одобрения ${pend.map((c) => c.name).join(', ')}. Одобрите кнопкой ниже — запустить можно сразу; «запусти всё равно» — запуск без одобрения.`;
       }

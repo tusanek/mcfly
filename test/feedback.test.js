@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { run, finishMessage } from '../src/runner.js';
@@ -307,4 +308,13 @@ test('F49: очередь — сообщение с неясным исходо�
   assert.equal(sent.length, 1); assert.match(sent[0], /два/);
   assert.ok(logs.some((l) => /исход отправки неясен \(Telegram sendMessage: HTTP 502 Bad Gateway\) — возможно, дошло; повторно не шлю/.test(l)), logs.join('\n'));
   assert.equal(fs.existsSync(noticesPath(p)), false, 'в очереди ничего не осталось');
+});
+test('0.31.7: «запусти», когда влитое изменение не закрыто, — это работа: прогон стартует, хотя другой план ждёт одобрения', async () => {
+  const dir = bareProject(); const p = paths(dir);
+  addChange(dir, 'add-y', { meta: pending('add-y') });
+  addChange(dir, 'done-x', { tasks: '- [x] 1.1\n', meta: { schema: 'spec-driven', mcfly: { approval: 'approved', by: 'telegram' } } });
+  const git = (...a) => spawnSync('git', a, { cwd: dir }); git('init', '-q', '-b', 'main'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+  const tg = fakeTg([msg(1, 'запусти')]); const started = [];
+  await pullAnswers({ projectDir: dir, cfg: tgCfg, p, telegram: tg, log: () => {}, startRun: (d) => started.push(d) });
+  assert.deepEqual(started, [dir]);
 });

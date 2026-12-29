@@ -144,3 +144,22 @@ test('0.28.1 (F15): возвращённые владельцу планы и с
   assert.match(text, /- condense-c \(запрошено [^)]*\) — сжатие требования, ждёт владельца/);
   assert.match(text, /- held-b \(запрошено [^)]*\) — возвращено владельцу командой/);
 });
+test('0.31.7: одобренное изменение влито, но не заархивировано — контекст велит закончить его первым', () => {
+  const dir = bareProject(); const p = paths(dir);
+  addChange(dir, 'ddm', { tasks: '- [ ] 1.1\n' });
+  const [c] = listChanges(p.openspecChanges); requestApproval(c); setApproval(c, 'approved', 'human');
+  gitRepo(dir); git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'проект');
+  changeBranch(dir, 'ddm', '- [x] 1.1\n');
+  assert.doesNotMatch(buildContext(p, cfg), /Влиты в main, но не закрыты/);
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge change/ddm', 'change/ddm');
+  const text = buildContext(p, cfg);
+  assert.match(text, /Влиты в main, но не закрыты[^\n]*полный набор[^\n]*\(1\):\n- ddm/); assert.doesNotMatch(text, /Прочие изменения:[\s\S]*ddm/);
+  git(dir, 'branch', '-D', 'change/ddm'); assert.match(buildContext(p, cfg), /Влиты в main, но не закрыты/, 'ветку уже убрали');
+});
+test('0.31.7: задачи отмечены в main, а ветка не влита — влитым не считается', () => {
+  const dir = bareProject(); const p = paths(dir);
+  addChange(dir, 'ddm', { tasks: '- [x] 1.1\n' });
+  const [c] = listChanges(p.openspecChanges); requestApproval(c); setApproval(c, 'approved', 'human');
+  gitRepo(dir); git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'проект'); changeBranch(dir, 'ddm', '- [x] 1.1\n- [x] 1.2\n');
+  const text = buildContext(p, cfg); assert.doesNotMatch(text, /Влиты в main/); assert.match(text, /Прочие изменения:\n- ddm/);
+});

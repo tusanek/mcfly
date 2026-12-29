@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { countTasks } from './approvals.js';
+import { countTasks, isPaused, samplePlaces, inPlaces } from './approvals.js';
 
 /** stdout git или null, если команда не удалась (не репозиторий, нет ветки и т. п.). */
 function git(dir, args) {
@@ -68,6 +68,16 @@ export function branchProgress(projectDir, name) {
   return tasks === null ? null : countTasks(tasks);
 }
 
+/**
+ * 0.31.7: одобренные изменения, влитые в main, но не заархивированные: прогон оборвался между слиянием и архивацией, и полный
+ * набор на main мог не закончиться. Задачи в main закрыты все, невлитой ветки change/<имя> нет.
+ */
+export function mergedOpen(projectDir, changes, now = new Date()) {
+  if (git(projectDir, ['rev-parse', '--verify', '-q', 'HEAD']) === null) return [];
+  return changes.filter((c) => c.mcfly.approval === 'approved' && c.tasksDone > 0 && c.tasksOpen === 0 && !isPaused(c, now)
+    && (branchSha(projectDir, `refs/heads/change/${c.name}`) === null || git(projectDir, ['merge-base', '--is-ancestor', `refs/heads/change/${c.name}`, 'HEAD']) !== null));
+}
+
 /** Дневная работа: ветки shift/<изменение>-…, коммиты сверх change/<изменение> и незакоммиченное в их worktree. */
 export function shiftBranches(projectDir) {
   const out = git(projectDir, ['branch', '--list', 'shift/*', '--format=%(refname:short)']);
@@ -102,10 +112,16 @@ export function sampleScript(f, name, pages) {
   return pages.some((html) => [...html.replace(/<!--[\s\S]*?(-->|$)/g, '').matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']?(?:\.\/)?([^"'?#\s>]+)/gi)].some((s) => s[1] === f.slice(at.length)));
 }
 export const SAMPLE_PAGE = /^design\/samples\/[^/]+\/\d+\.html$/i;
-/** Страницы образцов изменения из последнего коммита — не с диска: незакоммиченная правка скрипт не оправдывает. */
+/**
+ * Страницы образцов изменения из последнего коммита, по папкам, — не с диска: незакоммиченная правка скрипт не оправдывает.
+ * 0.31.6: и в папках с другим именем, на которые ссылается план.
+ */
 function committedPages(projectDir, name) {
-  const list = git(projectDir, ['ls-tree', '--name-only', '-z', 'HEAD', '--', `design/samples/${name}/`]) || '';
-  return list.split('\0').filter((f) => SAMPLE_PAGE.test(f)).map((f) => git(projectDir, ['show', `HEAD:${f}`]) || '');
+  const places = samplePlaces([git(projectDir, ['show', `HEAD:openspec/changes/${name}/proposal.md`]) || ''], name);
+  return new Map([...places.keys()].map((dir) => {
+    const list = git(projectDir, ['ls-tree', '--name-only', '-z', 'HEAD', '--', `design/samples/${dir}/`]) || '';
+    return [dir, list.split('\0').filter((f) => SAMPLE_PAGE.test(f) && inPlaces(places, f)).map((f) => git(projectDir, ['show', `HEAD:${f}`]) || '')];
+  }));
 }
 /**
  * 0.28.5 (F19): файлы вне openspec/ и mcfly/ в коммитах плана — коммитах, которые трогали openspec/changes/<имя>.
@@ -119,7 +135,7 @@ export function planCodeFiles(projectDir, name) {
   for (const sha of log.split('\n').filter(Boolean)) {
     const files = git(projectDir, ['show', '--name-only', '--format=', sha]);
     if (files === null) return null;
-    for (const f of files.split('\n').filter(Boolean)) if (!notProductFile(f) && !sampleScript(f, name, pages)) out.add(f);
+    for (const f of files.split('\n').filter(Boolean)) if (!notProductFile(f) && ![...pages].some(([dir, html]) => sampleScript(f, dir, html))) out.add(f);
   }
   return [...out].sort();
 }

@@ -216,9 +216,9 @@ export function runOpenspecValidate(projectDir, { paused = [] } = {}) {
   return { available: true, ...validateVerdict(String(r.stdout || ''), r.status, paused), output: String(r.stdout || r.stderr || '').slice(0, 20000) };
 }
 
-/** Имена отложенных изменений; битые метаданные не должны срывать запись прогона. */
-function pausedNames(p) {
-  try { return listChanges(p.openspecChanges).filter((c) => isPaused(c)).map((c) => c.name); } catch { return []; }
+/** Чьи ошибки не считаются: отложенные владельцем (0.14.1) и отклонённые (0.31.8) — их планы не ведут, они устаревают. Битые метаданные не должны срывать запись прогона. */
+export function uncheckedNames(p) {
+  try { return listChanges(p.openspecChanges).filter((c) => isPaused(c) || c.mcfly.approval === 'rejected').map((c) => c.name); } catch { return []; }
 }
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -525,7 +525,7 @@ export async function run({ projectDir, mode = 'day', dryRun = false, now = new 
     const deniedList = denied.list();
     if (deniedList.length) { try { fs.appendFileSync(path.join(runDir, 'summary.md'), denialsSection(deniedList)); } catch {} }
     if (deniedList.length > denials) denials = deniedList.length;
-    const validate = runOpenspecValidate(projectDir, { paused: pausedNames(p) });
+    const validate = runOpenspecValidate(projectDir, { paused: uncheckedNames(p) });
     fs.writeFileSync(path.join(runDir, 'validate.json'), JSON.stringify(validate, null, 2));
     // Служебные файлы (журнал, метрики, каталоги прогонов, метаданные одобрений) runner коммитит сам — это не забытая работа.
     const committedByRunner = new Set(approvalMeta(projectDir));

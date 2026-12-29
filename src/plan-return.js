@@ -1,6 +1,6 @@
 import fs from 'node:fs'; import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ownerParts, planFiles, sampleMarks, sampleMark, readChange, holdApproval, isFastApproved } from './approvals.js';
+import { ownerParts, planFiles, samplePlaces, inPlaces, sampleMarks, sampleMark, readChange, holdApproval, isFastApproved } from './approvals.js';
 import { notProductFile, sampleScript, SAMPLE_PAGE } from './git.js';
 
 /**
@@ -28,12 +28,12 @@ function branchExists(dir, branch) {
 function tree(dir, commit, at) {
   return new Map(must(dir, ['ls-tree', '-r', '-z', commit, '--', at]).split('\0').filter(Boolean).map((l) => { const [meta, file] = l.split('\t'); const [mode, , id] = meta.split(' '); return [file, `${mode} ${id}`]; }));
 }
-/** Файлы, которые ветка change/<имя> сама изменила после ответвления: путь → «режим номер» (null — удалён). */
-function branchChanges(dir, name) {
+/** Файлы каталогов dirs, которые ветка change/<имя> сама изменила после ответвления: путь → «режим номер» (null — удалён). */
+function branchChanges(dir, name, dirs) {
   const branch = `refs/heads/change/${name}`; const out = new Map();
   if (!branchExists(dir, branch)) return out;
   const base = must(dir, ['merge-base', 'HEAD', branch]).trim();
-  for (const at of [`openspec/changes/${name}`, `design/samples/${name}`]) {
+  for (const at of dirs) {
     const was = tree(dir, base, at); const is = tree(dir, branch, at);
     for (const f of new Set([...was.keys(), ...is.keys()])) if (was.get(f) !== is.get(f)) out.set(f, is.get(f) ?? null);
   }
@@ -47,11 +47,11 @@ function branchChanges(dir, name) {
 export function planChange(projectDir, change) {
   const saved = change.mcfly.owner_plan;
   if (change.mcfly.approval !== 'approved' || isFastApproved(change) || !saved) return { changed: [], known: Boolean(saved), moves: new Map() };
-  const at = `openspec/changes/${change.name}/`; const files = planFiles(change); const moves = new Map(); const marks = sampleMarks(projectDir, change.name);
-  try {
-    for (const [f, entry] of branchChanges(projectDir, change.name)) {
+  const at = `openspec/changes/${change.name}/`; const files = planFiles(change); const moves = new Map(); const approved = files.get('proposal.md'); let marks = new Map();
+  const collect = (dirs, places) => {
+    for (const [f, entry] of branchChanges(projectDir, change.name, dirs)) {
       const rel = f.startsWith(at) ? f.slice(at.length) : null;
-      if (rel === null ? !notProductFile(f) && !/\.js$/i.test(f) : rel !== 'proposal.md' && !/^specs\/.+\/spec\.md$/.test(rel)) continue;
+      if (rel === null ? !inPlaces(places, f) || (!notProductFile(f) && !/\.js$/i.test(f)) : rel !== 'proposal.md' && !/^specs\/.+\/spec\.md$/.test(rel)) continue;
       const [mode, id] = (entry || '').split(' ');
       if (entry && !mode.startsWith('100')) throw new Error(`в ветке вместо файла плана ссылка: ${f}`);
       const data = entry ? must(projectDir, ['cat-file', 'blob', id], 'buffer') : null;
@@ -60,10 +60,17 @@ export function planChange(projectDir, change) {
       moves.set(f, data);
       if (rel === null) { if (data) marks.set(f, sampleMark(data)); else marks.delete(f); } else if (data) files.set(rel, data.toString('utf8')); else files.delete(rel);
     }
+  };
+  try {
+    collect([`openspec/changes/${change.name}`], null);
+    // 0.31.6: образцы — и из папок, на которые ссылается план: и одобренный, и дополненный в ветке
+    const places = samplePlaces([approved, files.get('proposal.md') || ''], change.name);
+    marks = sampleMarks(projectDir, places);
+    collect([...places.keys()].map((d) => `design/samples/${d}`), places);
   } catch (e) { return { changed: [], known: true, moves, error: `${e.message}. Не реализуйте и не сливайте изменение, пока сверка не пройдёт.` }; }
   // Скрипт, который не подключает ни одна страница образца, — код: в main его несёт ветка после ревью, а не возврат плана
-  const pages = [...marks.keys()].filter((f) => SAMPLE_PAGE.test(f)).map((f) => (moves.get(f) ?? fs.readFileSync(path.join(projectDir, f))).toString('utf8'));
-  for (const f of moves.keys()) if (/^design\/.*\.js$/i.test(f) && !sampleScript(f, change.name, pages)) moves.delete(f);
+  const pages = (dir) => [...marks.keys()].filter((f) => SAMPLE_PAGE.test(f) && path.posix.dirname(f) === dir).map((f) => (moves.get(f) ?? fs.readFileSync(path.join(projectDir, f))).toString('utf8'));
+  for (const f of moves.keys()) if (/^design\/.*\.js$/i.test(f) && !sampleScript(f, path.posix.dirname(f).split('/').pop(), pages(path.posix.dirname(f)))) moves.delete(f);
   const now = ownerParts(files);
   // Образец, который был при одобрении, подменён или удалён; новые видны по разделу образцов в proposal.md
   const swapped = Object.entries(saved.files || {}).some(([f, mark]) => marks.get(f) !== mark);

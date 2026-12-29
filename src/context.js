@@ -2,7 +2,7 @@ import path from 'node:path';
 import { readText, fmtShort, exists, truncate } from './util.js';
 import { loadQuestions, openQuestions } from './questions.js';
 import { listChanges, pendingApprovals, approvedWithWork, pausedChanges, priorityOf, dependencyOrder, isSnoozed as planSnoozed } from './approvals.js';
-import { branchProgress, teamWorktrees } from './git.js';
+import { branchProgress, mergedOpen, teamWorktrees } from './git.js';
 import { autoDefault } from './config.js';
 import { activeDayHandoff, validateHandoff, pruneHandoff } from './shift-files.js';
 import { listActions } from './action-config.js';
@@ -59,6 +59,9 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
     const deps = [after.length ? `после ${after.join(', ')}` : '', mutual.length ? `не параллельно с ${mutual.join(', ')} (планы ссылаются друг на друга, порядок по приоритету)` : '', blockedBy.length ? `НЕ БРАТЬ: план требует ещё не одобренного ${blockedBy.join(', ')}` : ''].filter(Boolean).join('; ');
     L.push(`- ${c.name} (приоритет ${priorityOf(c)}): ${c.tasksDone} сделано / ${c.tasksOpen} открыто${onBranch ? `; на ветке change/${c.name}: ${onBranch.done} сделано / ${onBranch.open} открыто` : ''}${checked ? `; ${checked}` : ''}${deps ? ` — ${deps}` : ''}${c.mcfly.plan_code?.length ? ` — код в коммите плана уже в main (${c.mcfly.plan_code.join(', ')}): передай ревьюеру, он проверяет и его` : ''}`);
   }
+  // 0.31.7: прогон оборвался после слияния — без этой строки изменение выглядит просто одобренным, без открытых задач
+  const merged = mergedOpen(p.projectDir, changes, now);
+  if (merged.length) L.push('', `Влиты в main, но не закрыты — первым делом (шаг 0) прогони полный набор на main и заархивируй (${merged.length}):`, ...merged.map((c) => `- ${c.name}`));
   const pend = pendingApprovals(changes);
   // 0.28.1 (F15): возвращённые владельцу планы и сжатия требований в запас планов по взятым пунктам не идут
   const stock = pend.filter((c) => !c.mcfly.held && !c.mcfly.condense).length;
@@ -75,7 +78,7 @@ export function buildContext(p, cfg, { progressLines = 15, handoff = false, now 
   // 0.17.0: закрытые владельцем без работы — команда убирает их папки, чтобы прогоны на них не натыкались
   const closed = changes.filter((c) => c.mcfly.closed && c.mcfly.approval === 'rejected');
   if (closed.length) L.push('', `Закрыты владельцем без работы — в шаге 0 удали папку изменения (openspec/changes/<имя>) и его ветку change/<имя>, закоммить, работу по ним не веди (${closed.length}): ${closed.map((c) => c.name).join(', ')}`);
-  const other = changes.filter((c) => !work.includes(c) && !pend.includes(c) && !paused.includes(c) && !closed.includes(c) && !snoozed.includes(c));
+  const other = changes.filter((c) => !work.includes(c) && !merged.includes(c) && !pend.includes(c) && !paused.includes(c) && !closed.includes(c) && !snoozed.includes(c));
   if (other.length) { L.push('', 'Прочие изменения:'); for (const c of other) L.push(`- ${c.name}: одобрение=${c.mcfly.approval || 'не запрошено'}, задач открыто ${c.tasksOpen}`); }
   const worktrees = teamWorktrees(p.projectDir);
   const team = worktrees.filter((w) => w.team); const others = worktrees.filter((w) => !w.team);

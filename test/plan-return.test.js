@@ -139,3 +139,37 @@ test('0.31.5: скрипт образца изменили в ветке — п�
   x.commit('change/demo', { [`${S}/chart.js`]: '2', [`${S}/stray.js`]: 'x' });
   assert.equal(x.cli('check', 'demo').status, 1); assert.equal(x.read(`${S}/chart.js`), '2'); assert.equal(fs.existsSync(path.join(x.dir, S, 'stray.js')), false);
 });
+const F = 'design/samples/i7';
+/** Проект, где план одобрен с образцом из папки, названной не по изменению. */
+function numbered(files = {}) {
+  const x = project({ approve: false });
+  x.commit('main', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает.').replace(/```\n$/, `\`\`\`\nКартинка: ${F}/01-light.png\n`), [`${F}/01.html`]: '<p>да</p>', [`${F}/01-light.png`]: 'png1', [`${F}/look.css`]: 'a', [`${F}/09.html`]: 'чужой', ...files });
+  setApproval(x.c(), 'approved', 'telegram');
+  git(x.dir, 'add', '.'); git(x.dir, 'commit', '-q', '-m', 'одобрено'); git(x.dir, 'branch', '-f', 'change/demo');
+  return x;
+}
+test('0.31.6: образец лежит в папке с другим именем — подмена страницы или стиля возвращает план и переносится в main', () => {
+  for (const f of [`${F}/01.html`, `${F}/look.css`]) {
+    const { cli, commit, c, read } = numbered(); commit('change/demo', { [f]: 'другое' });
+    assert.equal(cli('check', 'demo').status, 1, f); assert.match(c().mcfly.note, /образцы/); assert.equal(read(f), 'другое');
+  }
+});
+test('0.31.6: образец из папки с другим именем подменили прямо в main или удалили — план возвращается', () => {
+  const a = numbered(); a.commit('main', { [`${F}/01.html`]: 'другое' }); assert.equal(a.cli('check', 'demo').status, 1);
+  const b = numbered(); git(b.dir, 'rm', '-q', `${F}/01.html`); git(b.dir, 'commit', '-q', '-m', 'удалён'); assert.equal(b.cli('check', 'demo').status, 1);
+});
+test('0.31.6: чужая страница той же папки и пересъёмка картинки план не возвращают', () => {
+  const { cli, commit } = numbered(); commit('change/demo', { [`${F}/09.html`]: 'правка', [`${F}/01-light.png`]: 'png2' });
+  const r = cli('check', 'demo'); assert.equal(r.status, 0, r.stderr);
+});
+test('0.31.6: картинка плана добавлена в ветке из новой папки — в main переносится и она', () => {
+  const { cli, commit, read, dir } = numbered();
+  commit('change/demo', { [`${DIR}/proposal.md`]: PLAN('Кнопка отвечает.').replace(/```\n$/, '```\nКартинка: design/samples/i8/01-light.png\n'), 'design/samples/i8/01-light.png': 'новая', 'design/samples/i9/01-light.png': 'лишняя' });
+  assert.equal(cli('check', 'demo').status, 1); assert.equal(read('design/samples/i8/01-light.png'), 'новая');
+  assert.equal(fs.existsSync(path.join(dir, 'design/samples/i9')), false);
+});
+test('0.31.6: путь картинки с «..» за пределы папки образцов не выводит', () => {
+  const { c, dir } = numbered();
+  fs.writeFileSync(path.join(dir, DIR, 'proposal.md'), PLAN('x').replace(/```\n$/, '```\nКартинка: design/samples/../../src/01-light.png\n'));
+  setApproval(c(), 'approved', 'telegram'); assert.deepEqual(c().mcfly.owner_plan.files, {});
+});
