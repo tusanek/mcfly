@@ -57,7 +57,7 @@ export function requestApproval(change, { category = 'spec', priority, now = new
 export function writeCategory(change, category) { return writeMeta(change, { ...change.mcfly, category }); }
 export function setApproval(change, status, by, note = '', now = new Date(), { priority } = {}) {
   const { owner_plan: _, ...rest } = settled(change.mcfly);
-  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: { ...ownerParts(planFiles(change)), files: Object.fromEntries(sampleMarks(path.resolve(change.dir, '../../..'), change.name)) } } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
+  return writeMeta(change, { ...rest, ...(status === 'approved' ? { owner_plan: { ...ownerParts(planFiles(change)), files: Object.fromEntries(sampleMarks(path.resolve(change.dir, '../../..'), samplePlaces([change.proposal], change.name))) } } : {}), approval: status, ...(priority != null ? { priority: Number(priority) } : {}), decided_at: now.toISOString(), by, note });
 }
 /** Мелкое изменение: задач не больше escalation.small_change_max_tasks (0 — мелких нет). */
 export function isSmallChange(change, cfg) {
@@ -231,10 +231,34 @@ export function planFiles(change) {
 }
 export const sampleMark = (data) => sha(data, 16);
 /**
- * Отпечатки образцов design/samples/<имя>: страницы, стили, шрифты, картинки. Снимок страницы (01-light.png и 01-dark.png
+ * 0.31.6: где лежат образцы плана: папка design/samples/<папка> → номера его страниц (null — вся папка). Своя папка изменения —
+ * целиком; папка с другим именем (по номеру пункта, от прежнего изменения) — только страницы из строк «Картинка:» плана и общие
+ * файлы без номера (стили, шрифты, фото): остальные страницы там чужие.
+ */
+export function samplePlaces(proposals, name) {
+  const out = new Map([[name, null]]);
+  for (const rel of proposals.flatMap((proposal) => proposalSamples({ proposal }).flatMap((x) => x.images))) {
+    const m = /^design\/samples\/([^/]+)\/([^/]+)$/.exec(path.posix.normalize(rel)); if (!m || m[1] === name) continue;
+    if (!out.has(m[1])) out.set(m[1], new Set());
+    const page = numberedPage(m[2]); if (page) out.get(m[1]).add(page);
+  }
+  return out;
+}
+const numberedPage = (file) => /^(\d+)(?:-(?:light|dark)\.png|\.html)$/i.exec(file)?.[1];
+/** Файл — часть образцов плана (places — samplePlaces). */
+export function inPlaces(places, f) {
+  const m = /^design\/samples\/([^/]+)\/([^/]+)$/.exec(f); if (!m || !places.has(m[1])) return false;
+  const pages = places.get(m[1]); const page = numberedPage(m[2]);
+  return !pages || !page || pages.has(page);
+}
+/**
+ * Отпечатки образцов плана (places — samplePlaces): страницы, стили, шрифты, картинки. Снимок страницы (01-light.png и 01-dark.png
  * у 01.html) не в счёт: при пересъёмке он чуть меняется, а образец тот же.
  */
-export function sampleMarks(projectDir, name) {
+export function sampleMarks(projectDir, places) {
+  return new Map([...places.keys()].flatMap((name) => [...folderMarks(projectDir, name)]).filter(([f]) => inPlaces(places, f)));
+}
+function folderMarks(projectDir, name) {
   const at = path.join(projectDir, 'design', 'samples', name); const out = new Map(); if (!exists(at)) return out;
   const names = fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
   for (const x of names) {

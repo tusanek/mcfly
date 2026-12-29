@@ -124,3 +124,11 @@ test('git не ответил — planCodeFiles null, прежняя помет�
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /В коммите плана правка кода \(src\/Real\.java\)/);
   assert.deepEqual(listChanges(p.openspecChanges).find((x) => x.name === 'kept').mcfly.plan_code, ['src/Real.java']);
 });
+test('0.31.6: скрипт страницы образца из папки с другим именем — не код, если план на эту страницу ссылается', () => {
+  const { dir } = project(); const at = path.join(dir, 'design/samples/i7'); fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(path.join(at, '01.html'), '<script src="a.js"></script>'); fs.writeFileSync(path.join(at, '02.html'), '<script src="b.js"></script>');
+  for (const f of ['a.js', 'b.js']) fs.writeFileSync(path.join(at, f), '1');
+  addChange(dir, 'demo', { proposal: '# P\n\n## Как это будет выглядеть\n### Экран\nКартинка: design/samples/i7/01-light.png\n' });
+  git(dir, 'add', '.'); git(dir, 'commit', '-q', '-m', 'план');
+  assert.deepEqual(planCodeFiles(dir, 'demo'), ['design/samples/i7/b.js']);
+});
