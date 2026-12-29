@@ -570,3 +570,9 @@ test('0.30.3 (F104): блокировку не сняли за две минут
     assert.ok(fs.existsSync(p.lock));
   } finally { other.kill(); }
 });
+test('0.31.8: отклонённое владельцем изменение проверку планов прогона не валит; одобренное с ошибкой — валит', async () => {
+  const { uncheckedNames } = await import('../src/runner.js');
+  const dir = bareProject(); const p = paths(dir); const meta = (approval, more = {}) => ({ meta: { schema: 'spec-driven', mcfly: { approval, ...more } } });
+  addChange(dir, 'no-x', meta('rejected')); addChange(dir, 'yes-y', meta('approved')); addChange(dir, 'wait-z', meta('pending')); addChange(dir, 'later', meta('approved', { paused_until: '2099-01-01' }));
+  assert.deepEqual(uncheckedNames(p).sort(), ['later', 'no-x']);
+});
